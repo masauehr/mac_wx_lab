@@ -315,6 +315,16 @@ class H(BaseHTTPRequestHandler):
                     return self._send(400, {"error": str(e)})
                 except RuntimeError as e:
                     return self._send(409, {"error": str(e)})
+            if path == "/api/vol_preview":
+                import volapi
+                try:
+                    return self._send(200, volapi.preview(body))
+                except ValueError as e:
+                    return self._send(400, {"error": str(e)})
+                except RuntimeError as e:
+                    return self._send(409, {"error": str(e)})
+                except Exception as e:  # noqa: BLE001
+                    return self._send(500, {"error": str(e)})
             if path == "/api/vol_cancel":
                 import volapi
                 return self._send(200, {"cancelled": volapi.cancel()})

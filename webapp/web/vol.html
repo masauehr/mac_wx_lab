@@ -59,9 +59,7 @@
           <label>しきい値 [g/kg]</label>
           <div class="pair"><input id="th0" type="number" value="0.5" step="0.1" title="雲水（白）"><input id="th1" type="number" value="1.0" step="0.1" title="氷・雪・あられ（水色）"><input id="th2" type="number" value="1.0" step="0.1" title="雨（青）"><input id="th3" type="number" value="5.0" step="0.5" title="強い雨（橙）"></div>
           <small>左から 雲水（白）・氷（水色）・雨（青）・強い雨（橙）。小さくすると薄い雲まで描いて読みにくくなります。</small>
-          <label for="elev">見下ろし角 [度]</label><input id="elev" type="number" value="38" min="5" max="85" step="1">
-          <label for="sweep">回り込む角度 [度]</label><input id="sweep" type="number" value="40" min="0" max="360" step="10">
-          <label for="fps">コマ数/秒</label><input id="fps" type="number" value="10" min="1" max="30" step="1">
+                    <label for="fps">コマ数/秒</label><input id="fps" type="number" value="10" min="1" max="30" step="1">
         </div>
       </details>
       <div class="row">
@@ -77,6 +75,19 @@
     </div>
   </div>
   <div class="box">
+    <h2>視点（プレビュー）</h2>
+    <div style="position:relative">
+      <img id="pv" alt="視点のプレビュー" style="width:100%;display:block;background:#dde;cursor:grab;touch-action:none;user-select:none;-webkit-user-drag:none" draggable="false">
+      <div id="pvBusy" hidden style="position:absolute;left:8px;top:8px;background:#fffd;padding:2px 8px;border-radius:10px;font-size:12px">更新中…</div>
+    </div>
+    <div class="row" style="font-size:13px">
+      <span>方位</span><button class="pvAz" data-az="0">真南から</button><button class="pvAz" data-az="90">真東から</button><button class="pvAz" data-az="180">真北から</button><button class="pvAz" data-az="-90">真西から</button>
+      <label>方位 <input id="az" type="number" value="20" min="-360" max="360" step="5" style="width:70px"> °</label>
+      <label>見下ろし角 <input id="elev" type="number" value="38" min="5" max="85" step="1" style="width:60px"> °</label>
+      <label>時刻 <select id="pvT"></select></label>
+    </div>
+    <p class="note" id="pvMsg">プレビュー画像を<b>ドラッグして回転</b>できます（左右＝方位、上下＝見下ろし角）。<b>動画の間は、この視点で固定</b>されます（図の左下の N・E が方位の目印）。方位は 0=真南から見る（右が東・奥が北）、90=真東から、180=真北から。</p>
+    <hr>
     <h2 id="vtitle">動画</h2>
     <video id="video" controls loop muted playsinline></video>
     <p class="note" id="vnote">左で設定して「動画を作る」を押すか、作った動画を選んでください。図の文字は英数字です（白=雲水、水色=氷・雪・あられ、青=雨、橙=強い雨）。</p>

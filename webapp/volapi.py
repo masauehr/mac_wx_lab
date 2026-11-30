@@ -65,7 +65,8 @@ def start(body):
         exag = _flt(body.get("exag", 6), 1, 20, "高さの強調")
         ztop = _flt(body.get("ztop", 15), 3, 20, "描く高さの上限")
         elev = _flt(body.get("elev", 38), 5, 85, "見下ろし角")
-        sweep = _flt(body.get("sweep", 40), 0, 360, "回り込む角度")
+        sweep = _flt(body.get("sweep", 0), 0, 360, "回り込む角度")
+        az = _flt(body.get("az", 20), -360, 360, "カメラの方位")
         fps = int(_flt(body.get("fps", 10), 1, 30, "コマ数/秒"))
         th = [_flt(v, 0.001, 100, "しきい値") for v in (body.get("th") or [0.5, 1.0, 1.0, 5.0])]
         if len(th) != 4:
@@ -79,9 +80,9 @@ def start(body):
         tmp = OUT / f".vol_tmp_{stamp}"
         cmd = ["nice", "-n", "10", sys.executable, str(HERE / "volume.py"), "x", "--file", str(path), "--dom", dom["name"], "--k0", str(k0), "--k1", str(k1),
                "--sub", str(sub), "--exag", str(exag), "--ztop", str(ztop), "--th", ",".join(str(v) for v in th), "--elev", str(elev),
-               "--sweep", str(sweep), "--fps", str(fps), "--size", size, "--tmp", str(tmp), "--out", str(out)]
+               "--sweep", str(sweep), "--az", str(az), "--fps", str(fps), "--size", size, "--tmp", str(tmp), "--out", str(out)]
         meta = dict(name=out.name, label=f"{run['label']}（{run['init']}）{dom['name']} {dom['dx'] / 1000:g}km　{dom['times'][k0][5:].replace('T', ' ')}〜{dom['times'][k1][5:].replace('T', ' ')}UTC",
-                    key=run["key"], dom=dom["name"], k0=k0, k1=k1, sub=sub, exag=exag, ztop=ztop, th=th, elev=elev, sweep=sweep, fps=fps, size=size,
+                    key=run["key"], dom=dom["name"], k0=k0, k1=k1, sub=sub, exag=exag, ztop=ztop, th=th, elev=elev, sweep=sweep, az=az, fps=fps, size=size,
                     created=time.strftime("%Y-%m-%d %H:%M:%S"))
         return _launch(cmd, out, tmp, meta, n_frames)
 
@@ -141,6 +142,54 @@ def start_traj(body):
                     label=f"流跡線　{run['label']}（{run['init']}）終点 {_iso_min(end).replace('T', ' ')}UTC・{hours:g}時間さかのぼる・{len(pts) * len(zs)}本",
                     key=run["key"], window=win, step_min=step_min, fps=fps, size=size, created=time.strftime("%Y-%m-%d %H:%M:%S"))
         return _launch(cmd, out, tmp, meta, n_frames, extra_tmp=prm)
+
+
+_pv_lock = threading.Lock()
+
+
+def preview(body):
+    """視点のプレビュー（1コマだけ・小さい画像）を、同期で作って返す。動画づくりとは別に動く（同時に1枚だけ）。
+    body: key, dom, k（出力の番号）, exag, ztop, th, elev, az"""
+    runs = {r["key"]: r for r in trajapi.options()["runs"]}
+    run = runs.get(str(body.get("key", "")))
+    if run is None:
+        raise ValueError("その計算結果が見つかりません")
+    dom = next((d for d in run["domains"] if d["name"] == body.get("dom")), None)
+    if dom is None:
+        raise ValueError("その領域がありません")
+    path = next(p for n, p in trajapi._sources()[run["key"]]["files"] if n == dom["name"])
+    try:
+        k = int(body["k"])
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("プレビューの時刻を指定してください")
+    if not (0 <= k < len(dom["times"])):
+        raise ValueError("プレビューの時刻が範囲外です")
+    exag = _flt(body.get("exag", 6), 1, 20, "高さの強調")
+    ztop = _flt(body.get("ztop", 15), 3, 20, "描く高さの上限")
+    elev = _flt(body.get("elev", 38), 5, 85, "見下ろし角")
+    az = _flt(body.get("az", 20), -360, 360, "カメラの方位")
+    th = [_flt(v, 0.001, 100, "しきい値") for v in (body.get("th") or [0.5, 1.0, 1.0, 5.0])]
+    if len(th) != 4:
+        raise ValueError("しきい値は4つ（雲水・氷・雨・強い雨）です")
+    if not _pv_lock.acquire(blocking=False):
+        raise RuntimeError("プレビューを作成中です")
+    try:
+        OUT.mkdir(exist_ok=True)
+        stamp = time.strftime("%Y%m%d_%H%M%S") + "_%03d" % (int(time.time() * 1000) % 1000)
+        png, tmp = OUT / f"vol_prev_{stamp}.png", OUT / f".vol_tmp_prev_{stamp}"
+        cmd = ["nice", "-n", "10", sys.executable, str(HERE / "volume.py"), "x", "--file", str(path), "--dom", dom["name"], "--k0", str(k), "--k1", str(k),
+               "--sub", "1", "--exag", str(exag), "--ztop", str(ztop), "--th", ",".join(str(v) for v in th), "--elev", str(elev), "--az", str(az),
+               "--sweep", "0", "--size", "640x360", "--tmp", str(tmp), "--still", str(png), "--out", str(png)]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120, cwd=str(HERE.parent))
+        if r.returncode != 0 or not png.exists():
+            lines = [x for x in re.split(r"[\r\n]+", (r.stderr or "") + (r.stdout or "")) if x.strip() and not re.fullmatch(r"\d+/\d+", x.strip())]
+            _cleanup(str(tmp))
+            raise OSError("プレビューを作れませんでした（終了コード %s）: %s" % (r.returncode, " / ".join(lines[-2:])[-300:]))
+        for old in sorted(OUT.glob("vol_prev_*.png"))[:-6]:        # 古いプレビューは、直近6枚だけ残す
+            old.unlink()
+        return dict(url=f"/custom_out/{png.name}", k=k, time=dom["times"][k])
+    finally:
+        _pv_lock.release()
 
 
 def _iso_min(dt):

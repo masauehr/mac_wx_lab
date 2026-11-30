@@ -29,7 +29,8 @@ function fillTimes() {
   const d = dom(), opts = d.times.map((t, i) => `<option value="${i}">${t.replace("T", " ")}UTC（${isoJst(t)}）</option>`).join("");
   $("t0").innerHTML = opts; $("t1").innerHTML = opts;
   $("t0").value = 0; $("t1").value = d.times.length - 1;
-  estimate();
+  $("pvT").innerHTML = opts; $("pvT").value = Math.floor((d.times.length - 1) / 2);      // プレビューの時刻（既定は真ん中）
+  estimate(); pvSchedule();
 }
 function nFrames() { return (+$("t1").value - +$("t0").value) * +$("sub").value + 1; }
 function estimate() {
@@ -40,7 +41,7 @@ function estimate() {
 
 function body() {
   return { key: $("run").value, dom: $("dom").value, k0: +$("t0").value, k1: +$("t1").value, sub: +$("sub").value, size: $("size").value,
-    exag: +$("exag").value, ztop: +$("ztop").value, th: [0, 1, 2, 3].map((i) => +$("th" + i).value), elev: +$("elev").value, sweep: +$("sweep").value, fps: +$("fps").value };
+    exag: +$("exag").value, ztop: +$("ztop").value, th: [0, 1, 2, 3].map((i) => +$("th" + i).value), elev: +$("elev").value, az: +$("az").value, sweep: 0, fps: +$("fps").value };
 }
 async function start() {
   try { drawJob(await api("/api/vol_start", body())); poll(); } catch (e) { say(e.message, true); }
@@ -98,6 +99,33 @@ async function load() {
 }
 $("run").onchange = fillDom; $("dom").onchange = fillTimes;
 ["t0", "t1", "sub", "size", "fps"].forEach((id) => { $(id).onchange = estimate; });
+// ---------- 視点のプレビュー（ドラッグで回転。動画の間は、決めた視点で固定） ----------
+let pvTimer = null, pvSeq = 0, drag = null;
+function pvSchedule() { clearTimeout(pvTimer); pvTimer = setTimeout(pvUpdate, 450); }
+async function pvUpdate() {
+  if (!st.opts) return;
+  const seq = ++pvSeq; $("pvBusy").hidden = false;
+  try {
+    const r = await api("/api/vol_preview", { key: $("run").value, dom: $("dom").value, k: +$("pvT").value, exag: +$("exag").value, ztop: +$("ztop").value,
+      th: [0, 1, 2, 3].map((i) => +$("th" + i).value), elev: +$("elev").value, az: +$("az").value });
+    if (seq === pvSeq) { $("pv").src = r.url; $("pvMsg").classList.remove("err"); }
+  } catch (e) {
+    if (/作成中/.test(e.message)) { setTimeout(pvSchedule, 700); return; }          // 前のプレビューを作っている間は、少し待ってやり直す
+    $("pvMsg").textContent = "プレビューを作れません: " + e.message + (/not found|404/.test(e.message) ? "　→ サーバーが古い可能性があります。bash webapp/start.sh を実行し直してください" : "");
+  }
+  if (seq === pvSeq) $("pvBusy").hidden = true;
+}
+const wrap180 = (a) => ((((a + 180) % 360) + 360) % 360) - 180;
+$("pv").addEventListener("pointerdown", (e) => { drag = { x: e.clientX, y: e.clientY, az: +$("az").value, el: +$("elev").value }; $("pv").setPointerCapture(e.pointerId); $("pv").style.cursor = "grabbing"; });
+$("pv").addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  $("az").value = Math.round(wrap180(drag.az - (e.clientX - drag.x) * 0.5));                  // 右へドラッグ＝シーンを右へ回す（カメラは反対へ）
+  $("elev").value = Math.max(5, Math.min(85, Math.round(drag.el + (e.clientY - drag.y) * 0.3)));   // 下へドラッグ＝より真上から
+});
+const pvEnd = () => { if (!drag) return; drag = null; $("pv").style.cursor = "grab"; pvUpdate(); };
+$("pv").addEventListener("pointerup", pvEnd); $("pv").addEventListener("pointercancel", pvEnd);
+document.querySelectorAll(".pvAz").forEach((b) => { b.onclick = () => { $("az").value = b.dataset.az; pvUpdate(); }; });
+["az", "elev", "pvT", "exag", "ztop", "th0", "th1", "th2", "th3"].forEach((id) => { $(id).onchange = pvSchedule; });
 $("btnRun").onclick = start;
 $("btnCancel").onclick = async () => { await api("/api/vol_cancel", {}); poll(); };
 load();
