@@ -275,6 +275,14 @@ class H(BaseHTTPRequestHandler):
                     return self._send(400, {"error": str(e)})
                 except Exception as e:  # noqa: BLE001
                     return self._send(500, {"error": f"降水図の作成に失敗しました: {type(e).__name__}: {e}"})
+            if path == "/api/traj_rain_at":
+                import trajapi
+                try:
+                    return self._send(200, trajapi.rain_at(body))
+                except ValueError as e:
+                    return self._send(400, {"error": str(e)})
+                except Exception as e:  # noqa: BLE001
+                    return self._send(500, {"error": f"降水量の取得に失敗しました: {type(e).__name__}: {e}"})
             if path == "/api/traj":
                 import trajapi
                 try:

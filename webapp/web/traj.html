@@ -59,6 +59,11 @@
         <label for="rainT">降水の時刻</label>
         <div style="display:grid;grid-template-columns:auto auto auto 1fr;gap:4px;align-items:center"><button id="rtPrev" title="1つ前の時刻">◀</button><button id="rtPlay" title="時刻を順に動かす">再生</button><button id="rtNext" title="1つ後の時刻">▶</button><input id="rainT" type="range" min="0" max="0" value="0"></div>
         <small id="rainTime"></small>
+        <label>始点の選び方</label>
+        <div style="font-size:13px">
+          <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" id="snap" checked style="width:auto"> 降水が最大の地点へ寄せる（半径 <input id="snapR" type="number" value="10" min="1" max="50" step="1" style="width:56px"> km）</label>
+          <button id="btnPeaks" style="margin-top:4px" title="降水の時刻の降水量が大きい所（極大）を、強い順に3か所、始点に追加します">降水の濃い所を始点に追加（上位3か所）</button>
+        </div>
         <small id="rainNote">その時刻までの降水量を、地図の下に重ねます（領域ごと。細かい領域が上）。軌跡を計算したあとは、その時刻の空気塊の位置を ● で示します。</small>
         <label for="lat">始点 緯度 °N</label><input id="lat" type="number" step="0.01" placeholder="地図をクリック">
         <label for="lon">始点 経度 °E</label><input id="lon" type="number" step="0.01" placeholder="地図をクリック">

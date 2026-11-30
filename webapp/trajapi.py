@@ -195,3 +195,87 @@ def rain(body):
             layers.append(dict(dom=d.name, dx=d.dx, url=f"/custom_out/{png.name}", bounds=[[s, w], [n, e]]))
     legend = [dict(label=f"{lv[k]:g}〜" if k == len(lv) - 1 else f"{lv[k]:g}〜{lv[k + 1]:g}", color=RAIN_COLORS[k]) for k in range(len(lv))]
     return dict(layers=layers, legend=legend, window=win, end=_iso(t))
+
+
+# ---------- 降水の濃い所を始点にする（クリック地点の降水量・半径内の最大・上位の極大） ----------
+def _rain_doms(F, t, win):
+    """時刻 t までの win 時間降水量の場を持つ領域を、細かい順に [(領域, 降水量の2次元配列[mm])] で返す"""
+    import numpy as np
+    out = []
+    for d in F.doms:                                              # F.doms は細かい順
+        i1 = next((i for i, x in enumerate(d.times) if abs((x - t).total_seconds()) < 1), None)
+        i0 = next((i for i, x in enumerate(d.times) if abs((t - x).total_seconds() - win * 3600) < 1), None)
+        if i1 is None or i0 is None:
+            continue
+        ds = d.ds
+        R = (np.asarray(ds["RAINC"][i1]) + np.asarray(ds["RAINNC"][i1])) - (np.asarray(ds["RAINC"][i0]) + np.asarray(ds["RAINNC"][i0]))
+        out.append((d, np.maximum(R, 0).astype(np.float32)))
+    return out
+
+
+def rain_at(body):
+    """mode='point': クリック地点の降水量と、半径 radius_km 内で降水量が最大の地点。
+    mode='peaks': 降水量の極大を、強い順に最大 n か所（互いに sep_km 以上離す）。細かい領域のうち、その時刻のデータがあるものを使う"""
+    import numpy as np
+    key = str(body.get("key", ""))
+    srcs = _sources()
+    if key not in srcs:
+        raise ValueError("その計算結果が見つかりません")
+    try:
+        t = datetime.strptime(str(body["end"])[:16], "%Y-%m-%dT%H:%M")
+        win = int(body.get("window", 1))
+        mode = str(body.get("mode", "point"))
+    except (KeyError, ValueError, TypeError):
+        raise ValueError("時刻と積算時間を指定してください")
+    if win not in RAIN_SCALE or mode not in ("point", "peaks"):
+        raise ValueError("積算時間は 1・3・6 時間、mode は point か peaks にしてください")
+    with _lock:
+        F = _field(key, srcs[key])
+        doms = _rain_doms(F, t, win)
+        if not doms:
+            return dict(value=None, window=win, end=_iso(t))
+        if mode == "peaks":
+            n = max(1, min(6, int(body.get("n", 3))))
+            sep = max(5.0, min(100.0, float(body.get("sep_km", 20))))
+            d, R = doms[0]
+            R = R.copy()
+            m = 5                                                  # 境界の緩和帯は避ける
+            R[:m], R[-m:], R[:, :m], R[:, -m:] = -1, -1, -1, -1
+            la, lo = np.asarray(d.ds["XLAT"][0]), np.asarray(d.ds["XLONG"][0])
+            jj, ii = np.mgrid[0:d.ny, 0:d.nx]
+            peaks = []
+            for _ in range(n):
+                j, i = np.unravel_index(int(np.argmax(R)), R.shape)
+                v = float(R[j, i])
+                if v < RAIN_LEVELS[0] * RAIN_SCALE[win]:
+                    break                                          # これ以上、降水のある所がない
+                peaks.append(dict(lat=float(la[j, i]), lon=float(lo[j, i]), value=round(v, 1)))
+                R[np.hypot(jj - j, ii - i) * d.dx / 1000.0 <= sep] = -1
+            return dict(mode="peaks", dom=d.name, dx=d.dx, peaks=peaks, window=win, end=_iso(t))
+        try:
+            lat, lon = float(body["lat"]), float(body["lon"])
+            rad = max(0.0, min(50.0, float(body.get("radius_km", 0))))
+        except (KeyError, ValueError, TypeError):
+            raise ValueError("緯度経度を指定してください")
+        x, y = F.inv.transform(lon, lat)
+        for d, R in doms:                                          # 地点を含む、最も細かい領域
+            fx, fy = (x - d.x00) / d.dx, (y - d.y00) / d.dx
+            if 0 <= fx <= d.nx - 1 and 0 <= fy <= d.ny - 1:
+                break
+        else:
+            return dict(value=None, window=win, end=_iso(t))
+        i, j = int(min(fx, d.nx - 1.001)), int(min(fy, d.ny - 1.001))
+        a, b = fx - i, fy - j
+        val = float((1 - a) * (1 - b) * R[j, i] + a * (1 - b) * R[j, i + 1] + (1 - a) * b * R[j + 1, i] + a * b * R[j + 1, i + 1])
+        out = dict(value=round(val, 1), dom=d.name, dx=d.dx, window=win, end=_iso(t))
+        if rad > 0:
+            la, lo = np.asarray(d.ds["XLAT"][0]), np.asarray(d.ds["XLONG"][0])
+            w = int(np.ceil(rad * 1000.0 / d.dx)) + 1
+            j0, j1, i0, i1 = max(0, j - w), min(d.ny, j + w + 1), max(0, i - w), min(d.nx, i + w + 1)
+            jj, ii = np.mgrid[j0:j1, i0:i1]
+            dist = np.hypot((ii + 0.0 - fx), (jj + 0.0 - fy)) * d.dx / 1000.0
+            sub = np.where(dist <= rad, R[j0:j1, i0:i1], -1.0)
+            k = np.unravel_index(int(np.argmax(sub)), sub.shape)
+            jm, im = j0 + k[0], i0 + k[1]
+            out["snap"] = dict(lat=float(la[jm, im]), lon=float(lo[jm, im]), value=round(float(R[jm, im]), 1), radius_km=rad)
+        return out

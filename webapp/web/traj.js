@@ -28,7 +28,7 @@ function initMap() {
   map.getPane("rain").style.pointerEvents = "none";
   rainLayer = L.layerGroup().addTo(map);
   domLayer = L.layerGroup().addTo(map); ptLayer = L.layerGroup().addTo(map); resLayer = L.layerGroup().addTo(map); markLayer = L.layerGroup().addTo(map);
-  map.on("click", (e) => { addPoint(e.latlng.lat, e.latlng.lng); });
+  map.on("click", (e) => { clickPoint(e.latlng.lat, e.latlng.lng); });
 }
 function drawDomains() {
   if (!map) return;
@@ -199,6 +199,34 @@ function drawMarkers() {                                                 // ス�
       .bindTooltip(`${t.label}　${hb.toFixed(0)}時間前　高度 ${p.z.toFixed(0)}m　${p.p.toFixed(0)}hPa　(${p.dom})`).addTo(markLayer);
   });
 }
+// ---------- 降水の濃い所を始点にする ----------
+function setEndToSlider() {                                              // 始点は、降水の時刻にその場所にいた空気塊の「終点」。終点の時刻を合わせる
+  const iso = rainIso();
+  if ([...$("end").options].some((o) => o.value === iso)) $("end").value = iso;
+}
+async function clickPoint(lat, lon) {
+  const win = +$("rain").value;
+  if (!win) { addPoint(lat, lon); return; }                              // 降水を出していないときは、クリックした地点をそのまま追加
+  let r;
+  try { r = await api("/api/traj_rain_at", { key: $("run").value, end: rainIso(), window: win, lat, lon, radius_km: $("snap").checked ? +$("snapR").value : 0 }); }
+  catch (e) { addPoint(lat, lon); say("降水量を取得できませんでした（クリックした地点を追加しました）: " + e.message, "err"); return; }
+  if (r.value === null) { addPoint(lat, lon); say("この時刻・積算時間の降水データが無い場所です（クリックした地点を追加しました）"); return; }
+  const p = r.snap || { lat, lon };
+  setEndToSlider(); addPoint(p.lat, p.lon);
+  say(win + "時間降水量 " + r.value + " mm（" + r.dom + "）" + (r.snap ? " → 半径" + r.snap.radius_km + "km で最大 " + r.snap.value + " mm の地点へ寄せました" : "") + "。終点の時刻を " + rainIso().replace("T", " ") + "UTC に合わせました");
+}
+$("btnPeaks").onclick = async () => {
+  const win = +$("rain").value;
+  if (!win) { say("「地上の降水（地図）」を、1・3・6時間のいずれかにしてください", "err"); return; }
+  try {
+    const r = await api("/api/traj_rain_at", { key: $("run").value, end: rainIso(), window: win, mode: "peaks", n: 3, sep_km: 20 });
+    if (!r.peaks || !r.peaks.length) { say("この時刻・積算時間には、降水の濃い所がありません"); return; }
+    setEndToSlider();
+    r.peaks.forEach((p) => addPoint(p.lat, p.lon));
+    say("降水の濃い所を " + r.peaks.length + " か所追加しました（" + r.dom + "・" + win + "時間降水量: " + r.peaks.map((p) => p.value + " mm").join("、") + "）。終点の時刻を " + rainIso().replace("T", " ") + "UTC に合わせました");
+  } catch (e) { say(e.message, "err"); }
+};
+
 function stepSlider(d) {
   const sl = $("rainT"), n = +sl.max + 1;
   sl.value = (+sl.value + d + n) % n;                                    // 端では反対側へ回る
