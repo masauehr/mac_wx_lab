@@ -114,6 +114,7 @@ function render() {
   document.querySelectorAll("#chartTabs button").forEach((b, i) => b.classList.toggle("on", INDEX.charts[i].id === st.chart));
   renderThumbs();
   fitSize(); saveHash();
+  drawOverlays();
 }
 
 function renderThumbs() {
@@ -292,6 +293,72 @@ async function pollJob() {
 }
 
 // ---------- 起動 ----------
+// ---------- 流跡線の重ね表示（流跡線の画面で「通常版の降水図に重ねる」を押すと保存される。ローカル専用） ----------
+// 流跡線の点（緯度経度）は、サーバー（/api/proj_points）で、この図の画像上の画素座標に直す（図の投影と同じ計算）。
+// 図の初期時刻＋予報時間の時刻に、各空気塊がいた位置を ● で示す。そこまでに通った道は太く、これから通る道は細く描く。
+const OV = { data: null, xy: {} };
+function loadOv() {
+  if (STATIC) return;
+  try { OV.data = JSON.parse(localStorage.getItem("trajOverlay") || "null"); } catch (e) { OV.data = null; }
+  $("ovBox").hidden = $("ovClear").hidden = !OV.data;
+}
+async function ovPixels(region) {
+  const key = `${st.init}|${region}|${OV.data.id}`;
+  if (!OV.xy[key]) {
+    const pts = OV.data.trajs.flatMap((t) => t.pts.map((p) => [p[0], p[1]]));
+    OV.xy[key] = (await api("/api/proj_points", { init: st.init, region, points: pts })).xy;
+  }
+  return OV.xy[key];
+}
+function drawOverlays() { drawOv(1); drawOv(2); }
+async function drawOv(n) {
+  const img = $("img" + n), cv = $("ov" + n);
+  const on = !STATIC && OV.data && $("ovChk").checked && INDEX && !img.hidden && img.naturalWidth && st.chart !== "verif" && (n === 1 || st.cmp);
+  cv.hidden = !on;
+  if (n === 1) $("ovNote").hidden = !on;
+  if (!on) return;
+  let xy;
+  try { xy = await ovPixels(st.region); } catch (e) { cv.hidden = true; if (n === 1) $("ovNote").textContent = "流跡線を重ねられません: " + e.message; return; }
+  const W = img.clientWidth, H = img.clientHeight, s = W / img.naturalWidth, dpr = window.devicePixelRatio || 1;
+  cv.style.left = img.offsetLeft + "px"; cv.style.top = img.offsetTop + "px"; cv.style.width = W + "px"; cv.style.height = H + "px";
+  cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext("2d"); g.scale(dpr, dpr);
+  const validMs = Date.UTC(+st.init.slice(0, 4), +st.init.slice(4, 6) - 1, +st.init.slice(6, 8), +st.init.slice(8)) + st.ft * 3600e3;
+  const hb = (Date.parse(OV.data.end + ":00Z") - validMs) / 3600e3;                 // 終点から何時間前の時刻の図か（負なら終点より後）
+  let k0 = 0, shown = 0;
+  OV.data.trajs.forEach((t) => {
+    const P = t.pts.map((p, i) => ({ x: xy[k0 + i] && xy[k0 + i][0] * s, y: xy[k0 + i] && xy[k0 + i][1] * s, hb: p[2] }));
+    k0 += t.pts.length;
+    const seg = (cond, width, alpha, dash, color) => {                           // 条件に合う区間だけを線で結ぶ
+      g.beginPath(); g.lineWidth = width; g.globalAlpha = alpha; g.strokeStyle = color || t.color; g.setLineDash(dash || []);
+      let pen = false;
+      for (let i = 0; i < P.length - 1; i++) {
+        const a = P[i], b = P[i + 1];
+        if (a.x == null || b.x == null || !cond(a, b)) { pen = false; continue; }
+        if (!pen) g.moveTo(a.x, a.y);
+        g.lineTo(b.x, b.y); pen = true;
+      }
+      g.stroke();
+    };
+    // これから通る道（細い点線）→ 通ってきた道（太い実線。白い縁取りつき）
+    seg((a, b) => b.hb < hb, 1.8, 0.85, [4, 3]);
+    g.save(); g.lineCap = "round"; seg((a, b) => a.hb >= hb, 6, 0.9, null, "#fff"); g.restore();
+    g.save(); g.lineCap = "round"; seg((a, b) => a.hb >= hb, 3, 1); g.restore();
+    g.globalAlpha = 1; g.setLineDash([]);
+    P.forEach((p) => {                                                           // 1時間ごとの印
+      if (p.x != null && Math.abs(p.hb - Math.round(p.hb)) < 1e-6 && p.hb >= hb - 1e-6) { g.beginPath(); g.arc(p.x, p.y, 2.6, 0, 7); g.fillStyle = "#fff"; g.fill(); g.lineWidth = 1.2; g.strokeStyle = t.color; g.stroke(); }
+    });
+    const near = P.filter((p) => p.x != null).reduce((a, b) => (!a || Math.abs(b.hb - hb) < Math.abs(a.hb - hb) ? b : a), null);
+    if (near && hb >= -1e-6 && Math.abs(near.hb - hb) <= 0.1) {                    // いま（この図の時刻）の位置
+      g.beginPath(); g.arc(near.x, near.y, 7, 0, 7); g.fillStyle = t.color; g.fill(); g.lineWidth = 2.5; g.strokeStyle = "#000"; g.stroke();
+      shown++;
+    }
+  });
+  g.globalAlpha = 1;
+  if (n === 1) $("ovNote").textContent = "流跡線: " + OV.data.label + "　終点 " + OV.data.end.replace("T", " ") + "UTC・" + OV.data.hours + "時間さかのぼる　／　この図の時刻は終点の" +
+    (hb >= 0 ? hb.toFixed(0) + "時間前" : (-hb).toFixed(0) + "時間後（終点を過ぎています）") + "。● がその時刻の空気塊の位置（太い線=通ってきた道、点線=これから通る道）" + (shown ? "" : "。この時刻の位置は、軌跡の範囲外です");
+}
+
 async function main() {
   loadHash();
   await loadRuns();
@@ -339,6 +406,12 @@ async function main() {
     e.preventDefault();
   });
   addEventListener("hashchange", () => location.reload());   // URLを貼り替えたときに状態を読み直す
+  loadOv();
+  $("img1").addEventListener("load", drawOverlays); $("img2").addEventListener("load", drawOverlays);
+  addEventListener("resize", drawOverlays);
+  addEventListener("storage", () => { loadOv(); drawOverlays(); });     // 流跡線の画面で保存されたとき
+  $("ovChk").onchange = drawOverlays;
+  $("ovClear").onclick = () => { try { localStorage.removeItem("trajOverlay"); } catch (e) { /* 使えない環境 */ } OV.data = null; $("ovBox").hidden = $("ovClear").hidden = true; drawOverlays(); };
   if (STATIC) { $("btnPublish").hidden = true; $("lnkCustom").hidden = true; $("lnkWrf").hidden = true; $("lnkTraj").hidden = true; $("lnkVol").hidden = true; $("btnRun").hidden = true; $("jobMsg").hidden = true; document.body.classList.add("static"); }
   await refresh();
   if (!STATIC) pollJob();

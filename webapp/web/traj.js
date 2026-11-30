@@ -94,7 +94,7 @@ async function calc(png) {
     st.result = r; draw(r); syncSlider(); drawRain();
     say(`完了（${r.elapsed}秒）`);
     if (r.png) { $("pngLink").hidden = false; $("pngLink").href = r.png; window.open(r.png, "_blank"); }
-    $("btnPng").disabled = $("btnJson").disabled = false;
+    $("btnPng").disabled = $("btnJson").disabled = $("btnOv").disabled = false;
   } catch (e) { say(e.message, "err"); }
   $("btnRun").disabled = false; $("btnPng").disabled = !st.result;
 }
@@ -244,7 +244,7 @@ $("rtPlay").onclick = () => {
 };
 $("rainOp").oninput = () => rainLayer && rainLayer.eachLayer((l) => l.setOpacity(+$("rainOp").value));
 
-$("run").onchange = () => { st.result = null; $("results").hidden = true; if (resLayer) { resLayer.clearLayers(); markLayer.clearLayers(); } $("btnPng").disabled = $("btnJson").disabled = true; fillEnd(); drawDomains(); drawRain(); };
+$("run").onchange = () => { st.result = null; $("results").hidden = true; if (resLayer) { resLayer.clearLayers(); markLayer.clearLayers(); } $("btnPng").disabled = $("btnJson").disabled = $("btnOv").disabled = true; fillEnd(); drawDomains(); drawRain(); };
 $("btnAdd").onclick = () => { const la = parseFloat($("lat").value), lo = parseFloat($("lon").value); if (isNaN(la) || isNaN(lo)) { say("緯度・経度を入れてください", "err"); return; } addPoint(la, lo); };
 $("btnClear").onclick = () => { st.pts = []; drawPoints(); };
 $("btnRun").onclick = () => calc(false);
@@ -254,6 +254,22 @@ $("btnJson").onclick = () => {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([JSON.stringify(st.result, null, 1)], { type: "application/json" }));
   a.download = "trajectory.json"; a.click(); URL.revokeObjectURL(a.href);
+};
+// 通常版の降水図に重ねる: 結果をブラウザに保存（通常版が読む）。通常版の同じ図（初期時刻・モデル・降水図・終点の時刻）を開くリンクを出す
+$("btnOv").onclick = () => {
+  if (!st.result) return;
+  const r = st.result, ru = run();
+  const trajs = r.trajs.map((t, i) => ({ t, i })).filter((o) => o.t.rec.length).map((o) => ({
+    label: o.t.label, color: COLORS[o.i % COLORS.length],
+    pts: o.t.rec.map((p) => [+p.lat.toFixed(3), +p.lon.toFixed(3), +p.hours_before.toFixed(3), Math.round(p.z), p.dom]) }));
+  try {
+    localStorage.setItem("trajOverlay", JSON.stringify({ id: Date.now(), key: ru.key, label: ru.label + "（" + fmtInit(ru.init) + "）", end: r.end, hours: r.hours, trajs }));
+  } catch (e) { say("ブラウザに保存できませんでした: " + e.message, "err"); return; }
+  const ft = Math.round((new Date(r.end + ":00Z") - new Date(Date.UTC(+ru.init.slice(0, 4), +ru.init.slice(4, 6) - 1, +ru.init.slice(6, 8), +ru.init.slice(8)))) / 3600e3);
+  const model = ru.id === "ctl" ? "wrf" : "x_" + ru.id + "_d01";
+  const a = $("ovLink"); a.hidden = false;
+  a.href = "./#init=" + ru.init + "&region=wrf&model=" + model + "&chart=surf_rr1&ft=" + ft;
+  say("保存しました。「通常版で開く」を押すと、同じ時刻の降水図（1時間降水）に重なって開きます。通常版を既に開いているときは、すぐに反映されます。");
 };
 window.addEventListener("resize", () => {            // 幅が変わったら、グラフだけ描き直す（地図の位置は動かさない）
   if (!st.result) return;

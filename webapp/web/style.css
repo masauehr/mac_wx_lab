@@ -24,6 +24,8 @@ main { max-width:1000px; margin:0 auto; padding:10px 16px 24px; }
 #views.size-fit .viewbox { display:flex; justify-content:center; }
 #views.size-fit .viewbox img { width:auto; max-width:100%; max-height:var(--avail, 70vh); }
 #views.size-pct .viewbox img { width:var(--imgw, 100%); margin:0 auto; }
+.viewbox canvas.ov { position:absolute; pointer-events:none; }
+.viewbox canvas.ov[hidden] { display:none; }
 .nodata[hidden] { display:none; }
 .nodata { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; padding:12px; text-align:center; background:#fff; color:#778; }
 body.cmp main { max-width:1800px; }

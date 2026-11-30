@@ -17,7 +17,7 @@
 """
 import argparse
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 import netCDF4 as nc
@@ -196,7 +196,7 @@ def trace_many(F, end, starts, hours, dt=60.0, save=300.0, progress=None):
                 continue
             if s is not None:
                 lo, la = F.proj.transform(p["x"], p["y"])
-                p["rec"].append(dict(t=F.t0.timestamp() + t, hours_before=(t_end - t) / 3600.0, lat=float(la), lon=float(lo), z=float(p["z"]),
+                p["rec"].append(dict(t=F.t0.replace(tzinfo=timezone.utc).timestamp() + t, hours_before=(t_end - t) / 3600.0, lat=float(la), lon=float(lo), z=float(p["z"]),
                                      p=float(s["p"]) / 100.0, theta=float(s["th"]), qv=float(s["qv"]) * 1000, qc=float(s["qc"]) * 1000,
                                      qr=float(s["qr"]) * 1000, dom=d.name))
         if t <= next_save + 1e-6:

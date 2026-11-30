@@ -26,6 +26,7 @@
   <a id="lnkWrf" href="wrf.html" title="WRFの領域・格子・物理設定・地形を変えて実行する（ローカル専用）">WRF実験</a>
   <a id="lnkNest" href="nest.html" title="ネスト実験の d01〜d03 を同じ時刻で並べて見る">ネスト実験</a>
   <a id="lnkVol" href="vol.html" title="WRFの結果から、雨・雲水の立体動画を作る（ローカル専用）">立体動画</a>
+  <label id="ovBox" hidden title="流跡線の画面で「通常版の降水図に重ねる」を押した結果を、図の上に重ねます"><input type="checkbox" id="ovChk" checked> 流跡線を重ねる</label><button id="ovClear" hidden title="重ねる流跡線を消します">流跡線を消す</button>
   <a id="lnkTraj" href="traj.html" title="WRFの結果から、空気塊がどこから来たかを計算する（後方流跡線・ローカル専用）">流跡線</a>
   <button id="btnExp" hiddentitle="この初期時刻のWRF実験（領域・物理設定・地形編集）">実験の設定</button>
   <a id="lnkGallery" href="gallery.html" title="任意作図で作った図のうち、公開に載せたもの">ギャラリー</a>
@@ -62,15 +63,16 @@
     <a id="dlLink" download title="この画像を保存">保存</a>
   </div>
   <div id="timeInfo"></div>
+  <div id="ovNote" class="note" hidden></div>
 
   <div id="views">
     <div class="view" id="view1">
       <div class="cap" id="cap1" hidden></div>
-      <div class="viewbox"><img id="img1" alt="天気図"><div id="nod1" class="nodata" hidden>この組み合わせの画像はありません</div></div>
+      <div class="viewbox"><img id="img1" alt="天気図"><canvas class="ov" id="ov1" hidden></canvas><div id="nod1" class="nodata" hidden>この組み合わせの画像はありません</div></div>
     </div>
     <div class="view" id="view2" hidden>
       <div class="cap" id="cap2"></div>
-      <div class="viewbox"><img id="img2" alt="天気図（右）"><div id="nod2" class="nodata" hidden>この組み合わせの画像はありません</div></div>
+      <div class="viewbox"><img id="img2" alt="天気図（右）"><canvas class="ov" id="ov2" hidden></canvas><div id="nod2" class="nodata" hidden>この組み合わせの画像はありません</div></div>
     </div>
   </div>
   <section id="thumbs" aria-label="同じ予報時間の図種一覧"></section>
