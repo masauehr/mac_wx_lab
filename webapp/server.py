@@ -150,6 +150,21 @@ class H(BaseHTTPRequestHandler):
         if not p.is_file():
             return self._send(404, {"error": "not found"})
         ctype = mimetypes.guess_type(str(p))[0] or "application/octet-stream"
+        rng = self.headers.get("Range", "")
+        if p.suffix == ".mp4" and rng.startswith("bytes="):          # 動画の途中から再生・シークできるように、範囲指定に答える
+            size = p.stat().st_size
+            a, _, b = rng[6:].partition("-")
+            try:
+                lo = int(a) if a else max(0, size - int(b))
+                hi = min(int(b), size - 1) if (a and b) else size - 1
+            except ValueError:
+                lo, hi = 0, size - 1
+            if lo > hi or lo >= size:
+                return self._send(416, {"error": "range"})
+            with open(p, "rb") as fh:
+                fh.seek(lo)
+                data = fh.read(hi - lo + 1)
+            return self._send(206, data, ctype, {"Content-Range": f"bytes {lo}-{hi}/{size}", "Accept-Ranges": "bytes"})
         if ctype.startswith("text/") or ctype in ("application/javascript",):
             ctype += "; charset=utf-8"
         self._send(200, p.read_bytes(), ctype, {"Cache-Control": "public, max-age=3600"} if p.suffix == ".png" else None)
@@ -188,6 +203,12 @@ class H(BaseHTTPRequestHandler):
         if path == "/api/traj_options":
             import trajapi
             return self._send(200, trajapi.options())
+        if path == "/api/vol_status":
+            import volapi
+            return self._send(200, volapi.status())
+        if path == "/api/vol_list":
+            import volapi
+            return self._send(200, {"items": volapi.listing()})
         if path == "/api/custom_history":
             import customchart
             return self._send(200, {"items": customchart.history()})
@@ -254,6 +275,17 @@ class H(BaseHTTPRequestHandler):
                     return self._send(400, {"error": str(e)})
                 except Exception as e:  # noqa: BLE001  計算の失敗は画面にメッセージで返す
                     return self._send(500, {"error": f"計算に失敗しました: {type(e).__name__}: {e}"})
+            if path == "/api/vol_start":
+                import volapi
+                try:
+                    return self._send(200, volapi.start(body))
+                except ValueError as e:
+                    return self._send(400, {"error": str(e)})
+                except RuntimeError as e:
+                    return self._send(409, {"error": str(e)})
+            if path == "/api/vol_cancel":
+                import volapi
+                return self._send(200, {"cancelled": volapi.cancel()})
             if path == "/api/cancel":
                 return self._send(200, {"cancelled": jobs.cancel()})
         except (ValueError, RuntimeError) as e:

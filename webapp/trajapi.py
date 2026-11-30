@@ -78,7 +78,7 @@ def options():
         for key, s in srcs.items():
             F = _field(key, s)
             runs.append(dict(key=key, init=s["init"], id=s["id"], label=s["label"], first=_iso(F.t0), last=_iso(F.t_end),
-                             domains=[dict(name=d.name, dx=d.dx, first=_iso(d.times[0]), last=_iso(d.times[-1]), outline=d.outline())
+                             domains=[dict(name=d.name, dx=d.dx, first=_iso(d.times[0]), last=_iso(d.times[-1]), times=[_iso(x) for x in d.times], outline=d.outline())
                                       for d in F.doms]))
         v = dict(runs=sorted(runs, key=lambda r: (len(r["domains"]), r["init"], r["id"]), reverse=True))   # ネストのあるものを先頭に
         _opt["sig"], _opt["v"] = sig, v

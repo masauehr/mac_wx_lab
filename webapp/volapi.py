@@ -1,0 +1,162 @@
+"""立体動画の画面（vol.html）用のAPI。server.py から呼ばれる。
+
+- start(body): 動画づくり（webapp/volume.py）を、別プロセスで開始する。一度に1つだけ
+- status(): 実行中のジョブの状態（進み具合・メッセージ・できた動画）
+- cancel(): 実行中のジョブを中止する
+- listing(): これまでに作った動画の一覧
+作るファイルは webapp/custom_out/vol_<時刻>.mp4（と _preview.png、.json）。
+読み込む WRF のファイルは、trajapi.options の一覧にあるものだけ（画面から渡された文字列でファイルを開かない）。
+"""
+import json
+import re
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import trajapi
+
+HERE = Path(__file__).resolve().parent
+OUT = HERE / "custom_out"
+SIZES = {"960x540", "1280x720", "1920x1080"}
+_lock = threading.RLock()                 # start() の中から status() も呼ぶので、再入できるロック
+_job = {"state": "idle"}
+_proc = None
+
+
+def _flt(v, lo, hi, name):
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        raise ValueError(f"{name}が数値ではありません")
+    if not (lo <= x <= hi):
+        raise ValueError(f"{name}は {lo}〜{hi} にしてください")
+    return x
+
+
+def start(body):
+    global _proc
+    with _lock:
+        if _job.get("state") == "running":
+            raise RuntimeError("動画を作成中です。終わるか中止してから、もう一度実行してください")
+        runs = {r["key"]: r for r in trajapi.options()["runs"]}
+        run = runs.get(str(body.get("key", "")))
+        if run is None:
+            raise ValueError("その計算結果が見つかりません")
+        dom = next((d for d in run["domains"] if d["name"] == body.get("dom")), None)
+        if dom is None:
+            raise ValueError("その領域がありません")
+        src = trajapi._sources()[run["key"]]
+        path = next(p for n, p in src["files"] if n == dom["name"])
+        nt = len(dom["times"])
+        try:
+            k0, k1 = int(body["k0"]), int(body["k1"])
+            sub = int(body.get("sub", 4))
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("開始・終了の時刻と分割数を指定してください")
+        if not (0 <= k0 < k1 < nt):
+            raise ValueError("開始は終了より前の時刻にしてください")
+        if not (1 <= sub <= 12):
+            raise ValueError("1時間の分割数は 1〜12 にしてください")
+        n_frames = (k1 - k0) * sub + 1
+        if n_frames > 400:
+            raise ValueError(f"コマ数が多すぎます（{n_frames}コマ。400コマまで）。範囲か分割数を減らしてください")
+        exag = _flt(body.get("exag", 6), 1, 20, "高さの強調")
+        ztop = _flt(body.get("ztop", 15), 3, 20, "描く高さの上限")
+        elev = _flt(body.get("elev", 38), 5, 85, "見下ろし角")
+        sweep = _flt(body.get("sweep", 40), 0, 360, "回り込む角度")
+        fps = int(_flt(body.get("fps", 10), 1, 30, "コマ数/秒"))
+        th = [_flt(v, 0.001, 100, "しきい値") for v in (body.get("th") or [0.5, 1.0, 1.0, 5.0])]
+        if len(th) != 4:
+            raise ValueError("しきい値は4つ（雲水・氷・雨・強い雨）です")
+        size = str(body.get("size", "1280x720"))
+        if size not in SIZES:
+            raise ValueError("画像の大きさが正しくありません")
+        OUT.mkdir(exist_ok=True)
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        out = OUT / f"vol_{stamp}.mp4"
+        tmp = OUT / f".vol_tmp_{stamp}"
+        cmd = ["nice", "-n", "10", sys.executable, str(HERE / "volume.py"), "x", "--file", str(path), "--dom", dom["name"], "--k0", str(k0), "--k1", str(k1),
+               "--sub", str(sub), "--exag", str(exag), "--ztop", str(ztop), "--th", ",".join(str(v) for v in th), "--elev", str(elev),
+               "--sweep", str(sweep), "--fps", str(fps), "--size", size, "--tmp", str(tmp), "--out", str(out)]
+        meta = dict(name=out.name, label=f"{run['label']}（{run['init']}）{dom['name']} {dom['dx'] / 1000:g}km　{dom['times'][k0][5:].replace('T', ' ')}〜{dom['times'][k1][5:].replace('T', ' ')}UTC",
+                    key=run["key"], dom=dom["name"], k0=k0, k1=k1, sub=sub, exag=exag, ztop=ztop, th=th, elev=elev, sweep=sweep, fps=fps, size=size,
+                    created=time.strftime("%Y-%m-%d %H:%M:%S"))
+        _job.clear()
+        _job.update(state="running", progress=0, total=n_frames, msg="開始しています…", meta=meta, started=time.time(), tmp=str(tmp))
+        _proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=str(HERE.parent), bufsize=0)
+        threading.Thread(target=_watch, args=(_proc, out), daemon=True).start()
+        return status()
+
+
+def _watch(proc, out):
+    """出力の「3/37」のような進み具合を読む。終わったら結果を記録する"""
+    buf, last = b"", b""
+    while True:
+        chunk = proc.stdout.read(256)
+        if not chunk:
+            break
+        buf += chunk
+        m = re.findall(rb"(\d+)/(\d+)", buf[-200:])
+        if m:
+            with _lock:
+                _job["progress"] = int(m[-1][0])
+                _job["msg"] = f"描画中 {m[-1][0].decode()}/{m[-1][1].decode()} コマ"
+        last = (last + chunk)[-600:]
+    code = proc.wait()
+    with _lock:
+        if _job.get("state") == "cancelled":
+            pass
+        elif code == 0 and out.exists():
+            meta = _job["meta"]
+            (OUT / (out.stem + ".json")).write_text(json.dumps(meta, ensure_ascii=False))
+            _job.update(state="done", progress=_job["total"], msg="完了", url=f"/custom_out/{out.name}", took=round(time.time() - _job["started"], 1))
+        else:
+            _job.update(state="error", msg="失敗しました: " + last.decode(errors="replace").strip().splitlines()[-1][:300] if last.strip() else "失敗しました")
+        _cleanup(_job.get("tmp"))
+
+
+def _cleanup(tmp):
+    """一時ディレクトリのコマ画像を消す（自分が作ったものだけ）"""
+    if not tmp:
+        return
+    d = Path(tmp)
+    if d.is_dir() and d.name.startswith(".vol_tmp_") and d.parent == OUT:
+        for f in d.glob("f*.png"):
+            f.unlink()
+        try:
+            d.rmdir()
+        except OSError:
+            pass
+
+
+def status():
+    with _lock:
+        j = {k: v for k, v in _job.items() if k not in ("tmp",)}
+    if j.get("state") == "running":
+        j["elapsed"] = round(time.time() - j["started"], 1)
+    return j
+
+
+def cancel():
+    with _lock:
+        if _job.get("state") != "running" or _proc is None:
+            return False
+        _job.update(state="cancelled", msg="中止しました")
+        _proc.terminate()
+    return True
+
+
+def listing():
+    items = []
+    for jf in sorted(OUT.glob("vol_*.json"), reverse=True)[:40]:
+        try:
+            m = json.loads(jf.read_text())
+        except ValueError:
+            continue
+        if (OUT / m["name"]).exists():
+            m["url"] = f"/custom_out/{m['name']}"
+            m["preview"] = f"/custom_out/{m['name'][:-4]}_preview.png"
+            items.append(m)
+    return items

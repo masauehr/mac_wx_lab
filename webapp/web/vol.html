@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>立体動画（WRF）</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  main { max-width:1500px; }
+  #layout { display:grid; grid-template-columns:minmax(340px,430px) 1fr; gap:12px; align-items:start; }
+  @media (max-width:900px) { #layout { grid-template-columns:1fr; } }
+  .box { background:#fff; border:1px solid var(--line); padding:8px 10px; margin-bottom:10px; }
+  .box h2 { font-size:14px; margin:0 0 6px; }
+  .form { display:grid; grid-template-columns:auto 1fr; gap:6px 10px; align-items:center; font-size:13px; }
+  .form input, .form select { font:inherit; padding:3px 6px; border:1px solid var(--line); border-radius:5px; width:100%; }
+  .form .pair { display:grid; grid-template-columns:1fr 1fr 1fr 1fr; gap:4px; }
+  .form small { color:#667; grid-column:1 / -1; }
+  #bar { height:10px; background:#e3e6ec; border-radius:5px; overflow:hidden; margin:6px 0; }
+  #bar i { display:block; height:100%; width:0; background:var(--accent); transition:width .3s; }
+  #msg { font-size:13px; min-height:1.4em; }
+  #msg.err { color:#b00; }
+  video { width:100%; background:#000; display:block; }
+  #list { display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:8px; }
+  #list figure { margin:0; cursor:pointer; border:2px solid transparent; background:#fff; }
+  #list figure.on { border-color:var(--accent); }
+  #list img { width:100%; display:block; }
+  #list figcaption { font-size:11px; padding:2px 4px; color:#556; }
+  details { margin:6px 0; font-size:13px; }
+  details summary { cursor:pointer; color:var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <h1>立体動画（雨・雲水量）</h1>
+  <a href="./" title="通常の数値予報ビューアへ戻る">通常版へ</a>
+  <a href="nest.html">ネスト実験</a>
+  <a href="traj.html">流跡線</a>
+</header>
+<p id="caveat">WRF の結果から、<b>雨・雲水・氷</b>を立体（等値面）で描いた動画を作ります（ローカル専用）。出力が1時間ごとのため、間は<b>線形に混ぜて</b>なめらかに見せています（雲の本当の動きではありません）。<b>予報として使わないでください</b>。</p>
+<main>
+<div id="layout">
+  <div>
+    <div class="box">
+      <h2>設定</h2>
+      <div class="form">
+        <label for="run">計算結果</label><select id="run"></select>
+        <label for="dom">領域</label><select id="dom"></select>
+        <label for="t0">開始</label><select id="t0"></select>
+        <label for="t1">終了</label><select id="t1"></select>
+        <label for="sub">1時間を何分割</label><select id="sub"><option>1</option><option>2</option><option>4</option><option selected>6</option><option>12</option></select>
+        <label for="size">画像の大きさ</label><select id="size"><option>960x540</option><option selected>1280x720</option><option>1920x1080</option></select>
+        <small id="est"></small>
+      </div>
+      <details>
+        <summary>詳しい設定（高さ・しきい値・カメラ）</summary>
+        <div class="form" style="margin-top:6px">
+          <label for="exag">高さの強調（倍）</label><input id="exag" type="number" value="6" min="1" max="20" step="0.5">
+          <label for="ztop">描く高さの上限 [km]</label><input id="ztop" type="number" value="15" min="3" max="20" step="1">
+          <label>しきい値 [g/kg]</label>
+          <div class="pair"><input id="th0" type="number" value="0.5" step="0.1" title="雲水（白）"><input id="th1" type="number" value="1.0" step="0.1" title="氷・雪・あられ（水色）"><input id="th2" type="number" value="1.0" step="0.1" title="雨（青）"><input id="th3" type="number" value="5.0" step="0.5" title="強い雨（橙）"></div>
+          <small>左から 雲水（白）・氷（水色）・雨（青）・強い雨（橙）。小さくすると薄い雲まで描いて読みにくくなります。</small>
+          <label for="elev">見下ろし角 [度]</label><input id="elev" type="number" value="38" min="5" max="85" step="1">
+          <label for="sweep">回り込む角度 [度]</label><input id="sweep" type="number" value="40" min="0" max="360" step="10">
+          <label for="fps">コマ数/秒</label><input id="fps" type="number" value="10" min="1" max="30" step="1">
+        </div>
+      </details>
+      <div class="row">
+        <button id="btnRun" class="primary">動画を作る</button>
+        <button id="btnCancel" disabled>中止</button>
+      </div>
+      <div id="bar"><i></i></div>
+      <div id="msg"></div>
+    </div>
+    <div class="box">
+      <h2>これまでに作った動画</h2>
+      <div id="list"></div>
+    </div>
+  </div>
+  <div class="box">
+    <h2 id="vtitle">動画</h2>
+    <video id="video" controls loop muted playsinline></video>
+    <p class="note" id="vnote">左で設定して「動画を作る」を押すか、作った動画を選んでください。図の文字は英数字です（白=雲水、水色=氷・雪・あられ、青=雨、橙=強い雨）。</p>
+    <a id="vdl" href="#" download hidden>動画をダウンロード</a>
+  </div>
+</div>
+</main>
+<script src="config.js"></script>
+<script src="vol.js"></script>
+</body>
+</html>

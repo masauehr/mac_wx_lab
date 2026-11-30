@@ -71,8 +71,10 @@ def contour(grid, name, arr, level):
     return m if m.n_points else None
 
 
-def render(path, out, dom, sub, exag, ztop, fps, size, sweep, th, elev, tmp_keep=False):
+def render(path, out, dom, sub, exag, ztop, fps, size, sweep, th, elev, tmp_keep=False, k0=0, k1=None, tmp_dir=None):
     ds, dx, times, z, nk = load(path, ztop * 1000.0)
+    k_hi = len(times) - 1 if k1 is None else min(k1, len(times) - 1)
+    times = times[k0:k_hi + 1]                               # 描く範囲の出力だけ
     nt = len(times)
     grid, (nx, ny, _), (X, Y) = build_grid(z, dx, exag)
     hgt = np.asarray(ds["HGT"][0], dtype=np.float32)
@@ -80,10 +82,14 @@ def render(path, out, dom, sub, exag, ztop, fps, size, sweep, th, elev, tmp_keep
     t2 = lambda a: np.ascontiguousarray(a.T[:, :, None])      # (ny,nx) → (nx,ny,1)
     surf = pv.StructuredGrid(t2(X), t2(Y), t2(hgt / 1000.0 * exag))
     surf.point_data["rgb"] = surface_rgb(hgt, land).reshape(-1, 3)      # (ny,nx,3) を、i が最も速く動く順に並べる
-    fields = [frame_fields(ds, k, nk) for k in range(nt)]
+    fields = [frame_fields(ds, k, nk) for k in range(k0, k_hi + 1)]
     cx, cy, cz = X.mean(), Y.mean(), 4.0 * exag
     width = X.max()
-    tmp = Path(tempfile.mkdtemp(prefix="volume_", dir=str(Path(out).parent)))
+    if tmp_dir:
+        tmp = Path(tmp_dir)
+        tmp.mkdir(parents=True, exist_ok=True)
+    else:
+        tmp = Path(tempfile.mkdtemp(prefix="volume_", dir=str(Path(out).parent)))
     n_frames = (nt - 1) * sub + 1
     pv.global_theme.font.family = "arial"
     for n in range(n_frames):
@@ -129,7 +135,7 @@ def render(path, out, dom, sub, exag, ztop, fps, size, sweep, th, elev, tmp_keep
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("run_dir")
+    ap.add_argument("run_dir", help="wrfout_dNN を含むディレクトリ（--file を使うときは無視）")
     ap.add_argument("--dom", default="d02")
     ap.add_argument("--sub", type=int, default=4, help="1時間を何分割するか（間を線形に補間）")
     ap.add_argument("--exag", type=float, default=6.0, help="高さの強調倍率")
@@ -139,12 +145,17 @@ def main():
     ap.add_argument("--sweep", type=float, default=40.0, help="動画の間にカメラが回る角度 [度]")
     ap.add_argument("--th", default="0.5,1.0,1.0,5.0", help="等値面のしきい値 [g/kg]: 雲水,氷,雨,強い雨")
     ap.add_argument("--elev", type=float, default=38.0, help="カメラの見下ろし角 [度]")
+    ap.add_argument("--file", default="", help="wrfout ファイルを直接指定（対照の wrfout など）")
+    ap.add_argument("--k0", type=int, default=0, help="描き始める出力の番号")
+    ap.add_argument("--k1", type=int, default=None, help="描き終わる出力の番号（含む）")
+    ap.add_argument("--tmp", default="", help="コマ画像の一時ディレクトリ")
     ap.add_argument("--out", default="webapp/custom_out/volume.mp4")
     a = ap.parse_args()
-    f = Path(a.run_dir) / f"wrfout_{a.dom}"
+    f = Path(a.file) if a.file else Path(a.run_dir) / f"wrfout_{a.dom}"
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     w, h = (int(v) for v in a.size.split("x"))
-    out, prev = render(f, a.out, a.dom, a.sub, a.exag, a.ztop, a.fps, [w, h], a.sweep, [float(v) for v in a.th.split(",")], a.elev)
+    out, prev = render(f, a.out, a.dom, a.sub, a.exag, a.ztop, a.fps, [w, h], a.sweep, [float(v) for v in a.th.split(",")], a.elev,
+                      k0=a.k0, k1=a.k1, tmp_dir=a.tmp or None)
     print("動画:", out, "\n静止画:", prev)
 
 

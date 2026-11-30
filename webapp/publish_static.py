@@ -33,7 +33,7 @@ def build(inits, maps=("pale",), gallery=True):
         shutil.rmtree(SITE)  # 生成物（_site）だけを消す
     SITE.mkdir(parents=True)
     for f in WEB.iterdir():
-        if f.is_file() and not f.name.startswith(("custom.", "wrf.", "traj.")):       # 任意作図・WRF実験設定はローカル専用（公開しない）
+        if f.is_file() and not f.name.startswith(("custom.", "wrf.", "traj.", "vol.")):       # 任意作図・WRF実験設定はローカル専用（公開しない）
             shutil.copy(f, SITE / f.name)
     shutil.copytree(WEB / "board", SITE / "board")                 # 画用紙版は公開サイトにも載せる
     (SITE / "config.js").write_text("window.STATIC_SITE = true;\n")
