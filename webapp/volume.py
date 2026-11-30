@@ -95,11 +95,11 @@ def draw_texts(png, title, th, exag):
     fs = max(9, round(fs0 / 2))                               # 左上の時刻と右上の凡例の大きさ（基準の半分。1280 幅で約13px）
     f_t, f_l, f_n = jp_font(fs), jp_font(round(fs * 0.92)), jp_font(max(9, round(fs * 0.8)))      # 時刻・凡例の名前・凡例のしきい値と見出し
     f_note = jp_font(max(11, round(fs0 * 0.6)))               # 下の注記は、これまでの大きさのまま
+    halo = dict(stroke_width=max(2, round(fs * 0.17)), stroke_fill=(255, 255, 255, 255))      # 文字の枠（背景の箱）は無し。代わりに白い縁取り
     # 左上: 時刻
     tb = d.multiline_textbbox((0, 0), title, font=f_t, spacing=round(fs * 0.2))                # 2行（領域・時刻）。凡例と重ならないように、幅を狭くする
     pad = round(fs * 0.4)
-    d.rounded_rectangle([8, 8, 8 + (tb[2] - tb[0]) + 2 * pad, 8 + (tb[3] - tb[1]) + 2 * pad], radius=pad, fill=(255, 255, 255, 215))
-    d.multiline_text((8 + pad - tb[0], 8 + pad - tb[1]), title, font=f_t, fill=(20, 20, 20, 255), spacing=round(fs * 0.2))
+    d.multiline_text((8 + pad - tb[0], 8 + pad - tb[1]), title, font=f_t, fill=(20, 20, 20, 255), spacing=round(fs * 0.2), **halo)
     # 右上: 凡例（縦に並べる。色の四角＋名前＋しきい値）
     items = [("雲水", (255, 255, 255), f"{th[0]:g} g/kg 以上"), ("氷・雪・あられ", (168, 224, 255), f"{th[1]:g} g/kg 以上"),
              ("雨", (31, 95, 255), f"{th[2]:g} g/kg 以上"), ("強い雨", (255, 176, 0), f"{th[3]:g} g/kg 以上")]
@@ -108,27 +108,25 @@ def draw_texts(png, title, th, exag):
     for name, col, sub in items:
         nb, sb = d.textbbox((0, 0), name, font=f_l), d.textbbox((0, 0), sub, font=f_n)
         rows.append((name, col, sub, nb, sb))
-    box_w = max(sw + gap + (r[3][2] - r[3][0]) + gap + (r[4][2] - r[4][0]) for r in rows) + 2 * pad
+    box_w = max(sw + gap + (r[3][2] - r[3][0]) + gap * 3 + (r[4][2] - r[4][0]) for r in rows) + 2 * pad      # 名前としきい値の間は、詰まらないよう広めに
     row_h = round(fs * 1.55)
     head = "凡例（色）"
     hb = d.textbbox((0, 0), head, font=f_n)
     box_h = (hb[3] - hb[1]) + pad + row_h * len(rows) + pad
     x0, y0 = W - box_w - 8, 8
-    d.rounded_rectangle([x0, y0, x0 + box_w, y0 + box_h], radius=pad, fill=(255, 255, 255, 225), outline=(120, 120, 120, 255))
-    d.text((x0 + pad - hb[0], y0 + pad * 0.6 - hb[1]), head, font=f_n, fill=(90, 90, 90, 255))
+    d.text((x0 + pad - hb[0], y0 + pad * 0.6 - hb[1]), head, font=f_n, fill=(70, 70, 70, 255), **halo)
     y = y0 + pad * 0.6 + (hb[3] - hb[1]) + pad * 0.5
     for name, col, sub, nb, sb in rows:
         cy = y + row_h / 2
         d.rectangle([x0 + pad, cy - sw * 0.35, x0 + pad + sw, cy + sw * 0.35], fill=col + (255,), outline=(60, 60, 60, 255), width=2)
-        d.text((x0 + pad + sw + gap - nb[0], cy - (nb[3] - nb[1]) / 2 - nb[1]), name, font=f_l, fill=(20, 20, 20, 255))
-        d.text((x0 + box_w - pad - (sb[2] - sb[0]) - sb[0], cy - (sb[3] - sb[1]) / 2 - sb[1] + fs * 0.12), sub, font=f_n, fill=(80, 80, 80, 255))
+        d.text((x0 + pad + sw + gap - nb[0], cy - (nb[3] - nb[1]) / 2 - nb[1]), name, font=f_l, fill=(20, 20, 20, 255), **halo)
+        d.text((x0 + box_w - pad - (sb[2] - sb[0]) - sb[0], cy - (sb[3] - sb[1]) / 2 - sb[1] + fs * 0.12), sub, font=f_n, fill=(60, 60, 60, 255), **halo)
         y += row_h
     # 下: 注記（方位の目印の右）
     note = f"高さを{exag:g}倍に強調　／　1時間ごとの出力の間は線形に補間（雲の本当の動きではありません）"
     nb = d.textbbox((0, 0), note, font=f_note)
     nx, ny = round(W * 0.14), H - (nb[3] - nb[1]) - 10
-    d.rounded_rectangle([nx - 6, ny - 4, nx + (nb[2] - nb[0]) + 6, ny + (nb[3] - nb[1]) + 6], radius=6, fill=(255, 255, 255, 200))
-    d.text((nx - nb[0], ny - nb[1]), note, font=f_note, fill=(40, 40, 40, 255))
+    d.text((nx - nb[0], ny - nb[1]), note, font=f_note, fill=(30, 30, 30, 255), stroke_width=max(2, round(fs0 * 0.07)), stroke_fill=(255, 255, 255, 255))
     Image.alpha_composite(im, layer).convert("RGB").save(png)
 
 
@@ -140,12 +138,13 @@ def draw_compass(png, az, el):
     d = ImageDraw.Draw(im)
     W, H = im.size
     cx, cy, L = 62, H - 70, 38
-    d.ellipse([cx - L - 8, cy - L - 8, cx + L + 8, cy + L + 8], fill=(255, 255, 255), outline=(90, 90, 90))
+    f_c = jp_font(16)
     for name, vx, vy, col in (("N", np.sin(az), np.cos(az) * np.sin(el), (200, 30, 30)), ("E", np.cos(az), -np.sin(az) * np.sin(el), (30, 30, 30))):
         n = np.hypot(vx, vy) or 1.0
         ex, ey = cx + L * vx / n * min(1.0, n * 1.6), cy - L * vy / n * min(1.0, n * 1.6)    # 画面の上が y 負
+        d.line([cx, cy, ex, ey], fill=(255, 255, 255), width=7)                 # 白い縁取り（円が無くても見える）
         d.line([cx, cy, ex, ey], fill=col, width=3)
-        d.text((ex + (ex - cx) * 0.22 - 4, ey + (ey - cy) * 0.22 - 6), name, fill=col)
+        d.text((ex + (ex - cx) * 0.3 - 5, ey + (ey - cy) * 0.3 - 8), name, font=f_c, fill=col, stroke_width=2, stroke_fill=(255, 255, 255))
     im.save(png)
 
 
