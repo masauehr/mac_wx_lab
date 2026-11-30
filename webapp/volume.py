@@ -91,8 +91,10 @@ def draw_texts(png, title, th, exag):
     W, H = im.size
     layer = Image.new("RGBA", im.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
-    fs = max(14, round(W / 52))                               # 本文の大きさ（1280 幅で 25px）
-    f_t, f_l, f_n = jp_font(round(fs * 1.0)), jp_font(round(fs * 0.92)), jp_font(max(11, round(fs * 0.6)))
+    fs0 = max(14, round(W / 52))                              # 基準の大きさ（1280 幅で 25px）
+    fs = max(9, round(fs0 / 2))                               # 左上の時刻と右上の凡例の大きさ（基準の半分。1280 幅で約13px）
+    f_t, f_l, f_n = jp_font(fs), jp_font(round(fs * 0.92)), jp_font(max(9, round(fs * 0.8)))      # 時刻・凡例の名前・凡例のしきい値と見出し
+    f_note = jp_font(max(11, round(fs0 * 0.6)))               # 下の注記は、これまでの大きさのまま
     # 左上: 時刻
     tb = d.multiline_textbbox((0, 0), title, font=f_t, spacing=round(fs * 0.2))                # 2行（領域・時刻）。凡例と重ならないように、幅を狭くする
     pad = round(fs * 0.4)
@@ -123,10 +125,10 @@ def draw_texts(png, title, th, exag):
         y += row_h
     # 下: 注記（方位の目印の右）
     note = f"高さを{exag:g}倍に強調　／　1時間ごとの出力の間は線形に補間（雲の本当の動きではありません）"
-    nb = d.textbbox((0, 0), note, font=f_n)
+    nb = d.textbbox((0, 0), note, font=f_note)
     nx, ny = round(W * 0.14), H - (nb[3] - nb[1]) - 10
     d.rounded_rectangle([nx - 6, ny - 4, nx + (nb[2] - nb[0]) + 6, ny + (nb[3] - nb[1]) + 6], radius=6, fill=(255, 255, 255, 200))
-    d.text((nx - nb[0], ny - nb[1]), note, font=f_n, fill=(40, 40, 40, 255))
+    d.text((nx - nb[0], ny - nb[1]), note, font=f_note, fill=(40, 40, 40, 255))
     Image.alpha_composite(im, layer).convert("RGB").save(png)
 
 
