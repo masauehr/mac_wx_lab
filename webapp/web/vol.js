@@ -86,7 +86,7 @@ async function loadList() {
 }
 
 async function load() {
-  try { st.opts = await api("/api/traj_options"); } catch (e) { say("計算結果の一覧を取得できません: " + e.message, true); return; }
+  try { st.opts = await api("/api/traj_options"); } catch (e) { say("計算結果の一覧を取得できません: " + e.message + (/not found|404/.test(e.message) ? "　→ サーバーが古い可能性があります。ターミナルで bash webapp/start.sh を実行し直してください（停止は Ctrl+C）" : ""), true); return; }
   if (!st.opts.runs.length) { say("動画にできる WRF の結果がありません", true); return; }
   fillRun(); loadList();
   const j = await api("/api/vol_status").catch(() => ({ state: "idle" }));     // 実行中のジョブがあれば、続きを表示

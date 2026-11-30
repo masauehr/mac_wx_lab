@@ -154,7 +154,7 @@ function chart(id, ylabel, trajs, f) {
 // ---------- 初期化 ----------
 async function load() {
   initMap();
-  try { st.opts = await api("/api/traj_options"); } catch (e) { say("計算結果の一覧を取得できません: " + e.message, "err"); return; }
+  try { st.opts = await api("/api/traj_options"); } catch (e) { say("計算結果の一覧を取得できません: " + e.message + (/not found|404/.test(e.message) ? "　→ サーバーが古い可能性があります。ターミナルで bash webapp/start.sh を実行し直してください（停止は Ctrl+C）" : ""), "err"); return; }
   if (!st.opts.runs.length) { say("流跡線を計算できる WRF の結果がありません。", "err"); return; }
   fillRun();
 }
