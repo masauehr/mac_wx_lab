@@ -6,7 +6,7 @@ const COLORS = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b"
   "#0b3d91", "#b35c00", "#116611", "#8b0000", "#4b2a7b", "#5a3a2a", "#a02d77", "#444444"];
 const DOM_COLORS = { d01: "#1a4fd0", d02: "#d05a1a", d03: "#1a9a4a" };
 const st = { opts: null, pts: [], result: null };
-let map = null, domLayer = null, ptLayer = null, resLayer = null, rainLayer = null, rainSeq = 0;
+let map = null, domLayer = null, ptLayer = null, resLayer = null, rainLayer = null, markLayer = null, rainSeq = 0, rainTimer = null;
 
 const api = async (path, body) => {
   const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : undefined);
@@ -27,7 +27,7 @@ function initMap() {
   map.createPane("rain"); map.getPane("rain").style.zIndex = 250;           // 降水は、枠・軌跡より下、地図タイルより上
   map.getPane("rain").style.pointerEvents = "none";
   rainLayer = L.layerGroup().addTo(map);
-  domLayer = L.layerGroup().addTo(map); ptLayer = L.layerGroup().addTo(map); resLayer = L.layerGroup().addTo(map);
+  domLayer = L.layerGroup().addTo(map); ptLayer = L.layerGroup().addTo(map); resLayer = L.layerGroup().addTo(map); markLayer = L.layerGroup().addTo(map);
   map.on("click", (e) => { addPoint(e.latlng.lat, e.latlng.lng); });
 }
 function drawDomains() {
@@ -74,6 +74,7 @@ function fillEnd() {
   sel.value = new Date(b).toISOString().slice(0, 16);           // 既定は最後の時刻
   const span = Math.round((b - a) / 3600e3);
   $("hours").value = Math.min(12, span || 1);
+  syncSlider();
 }
 
 // ---------- 計算と表示 ----------
@@ -90,7 +91,7 @@ async function calc(png) {
   say(`計算中…（${st.pts.length * b.zs.length}本。数秒〜数十秒かかります）`, "run");
   try {
     const r = await api("/api/traj", b);
-    st.result = r; draw(r);
+    st.result = r; draw(r); syncSlider(); drawRain();
     say(`完了（${r.elapsed}秒）`);
     if (r.png) { $("pngLink").hidden = false; $("pngLink").href = r.png; window.open(r.png, "_blank"); }
     $("btnPng").disabled = $("btnJson").disabled = false;
@@ -161,24 +162,61 @@ async function load() {
   if (!st.opts.runs.length) { say("流跡線を計算できる WRF の結果がありません。", "err"); return; }
   fillRun(); drawRain();
 }
-// ---------- 地上の降水量（地図の下に重ねる） ----------
+// ---------- 地上の降水量（地図の下に重ねる）と、降水の時刻スライダー ----------
+const rainTimes = () => { const d = run().domains; return d[d.length - 1].times; };     // 最も粗い領域の時刻（全時刻を含む）
+const rainIso = () => rainTimes()[+$("rainT").value] || $("end").value;
+function syncSlider() {                                                                  // スライダーを、終点の時刻に合わせる
+  const ts = rainTimes(), sl = $("rainT");
+  sl.max = Math.max(0, ts.length - 1); sl.value = Math.max(0, ts.indexOf($("end").value));
+}
 async function drawRain() {
   if (!map) return;
-  const win = +$("rain").value, seq = ++rainSeq;
-  rainLayer.clearLayers(); $("rainLegend").innerHTML = "";
-  if (!win) { $("rainNote").textContent = "降水は表示しません。"; return; }
+  const win = +$("rain").value, seq = ++rainSeq, iso = rainIso();
+  const hb = st.result ? (new Date(st.result.end + ":00Z") - new Date(iso + ":00Z")) / 3600e3 : null;
+  $("rainTime").textContent = `降水の時刻: ${iso.replace("T", " ")}UTC（${isoToJst(iso)}）` + (hb === null ? "" : hb >= 0 ? `　＝ 終点の${hb.toFixed(0)}時間前` : `　＝ 終点の${(-hb).toFixed(0)}時間後（軌跡はありません）`);
+  drawMarkers();
+  if (!win) { rainLayer.clearLayers(); $("rainLegend").innerHTML = ""; $("rainNote").textContent = "降水は表示しません。"; return; }
   let r;
-  try { r = await api("/api/traj_rain", { key: $("run").value, end: $("end").value, window: win }); } catch (e) { if (seq === rainSeq) $("rainNote").textContent = "降水図を作れません: " + e.message; return; }
+  try { r = await api("/api/traj_rain", { key: $("run").value, end: iso, window: win }); } catch (e) { if (seq === rainSeq) $("rainNote").textContent = "降水図を作れません: " + e.message; return; }
   if (seq !== rainSeq) return;                                           // 古い要求の結果は捨てる
+  rainLayer.clearLayers();                                               // 新しい画像が届いてから入れ替える（ちらつき防止）
   r.layers.forEach((l) => L.imageOverlay(l.url, l.bounds, { pane: "rain", opacity: +$("rainOp").value, interactive: false }).addTo(rainLayer));
-  $("rainNote").textContent = r.layers.length ? $("end").value.replace("T", " ") + "UTC までの" + win + "時間降水量（領域: " + r.layers.map((l) => l.dom).join("・") + "）"
-    : "この時刻には、その積算時間の降水データがありません（計算の開始直後など）。終点の時刻を遅くするか、積算時間を短くしてください。";
+  $("rainNote").textContent = r.layers.length ? iso.replace("T", " ") + "UTC までの" + win + "時間降水量（領域: " + r.layers.map((l) => l.dom).join("・") + "）"
+    : "この時刻には、その積算時間の降水データがありません（計算の開始直後など）。時刻を遅くするか、積算時間を短くしてください。";
   $("rainLegend").innerHTML = r.layers.length ? "降水量 [mm]: " + r.legend.map((k) => '<span class="sw" style="background:' + k.color + '"></span>' + k.label).join("　") : "";
 }
-$("rain").onchange = drawRain; $("end").addEventListener("change", drawRain);
+function drawMarkers() {                                                 // スライダーの時刻に、各空気塊がいた位置を ● で示す
+  if (!map) return;
+  markLayer.clearLayers();
+  if (!st.result) return;
+  const hb = (new Date(st.result.end + ":00Z") - new Date(rainIso() + ":00Z")) / 3600e3;     // 終点から何時間前か
+  if (hb < -1e-6) return;
+  st.result.trajs.forEach((t, i) => {
+    if (!t.rec.length) return;
+    const p = t.rec.reduce((a, b) => (Math.abs(b.hours_before - hb) < Math.abs(a.hours_before - hb) ? b : a));
+    if (Math.abs(p.hours_before - hb) > 0.1) return;                    // 軌跡がそこまで届いていない（打ち切り）
+    L.circleMarker([p.lat, p.lon], { radius: 8, color: "#000", fillColor: COLORS[i % COLORS.length], fillOpacity: 1, weight: 2 })
+      .bindTooltip(`${t.label}　${hb.toFixed(0)}時間前　高度 ${p.z.toFixed(0)}m　${p.p.toFixed(0)}hPa　(${p.dom})`).addTo(markLayer);
+  });
+}
+function stepSlider(d) {
+  const sl = $("rainT"), n = +sl.max + 1;
+  sl.value = (+sl.value + d + n) % n;                                    // 端では反対側へ回る
+  drawRain();
+}
+$("rain").onchange = drawRain;
+$("end").addEventListener("change", () => { syncSlider(); drawRain(); });
+$("rainT").oninput = drawRain;
+$("rtPrev").onclick = () => stepSlider(-1);
+$("rtNext").onclick = () => stepSlider(1);
+$("rtPlay").onclick = () => {
+  if (rainTimer) { clearInterval(rainTimer); rainTimer = null; $("rtPlay").textContent = "再生"; return; }
+  $("rtPlay").textContent = "停止";
+  rainTimer = setInterval(() => stepSlider(1), 1000);
+};
 $("rainOp").oninput = () => rainLayer && rainLayer.eachLayer((l) => l.setOpacity(+$("rainOp").value));
 
-$("run").onchange = () => { st.result = null; $("results").hidden = true; if (resLayer) resLayer.clearLayers(); $("btnPng").disabled = $("btnJson").disabled = true; fillEnd(); drawDomains(); drawRain(); };
+$("run").onchange = () => { st.result = null; $("results").hidden = true; if (resLayer) { resLayer.clearLayers(); markLayer.clearLayers(); } $("btnPng").disabled = $("btnJson").disabled = true; fillEnd(); drawDomains(); drawRain(); };
 $("btnAdd").onclick = () => { const la = parseFloat($("lat").value), lo = parseFloat($("lon").value); if (isNaN(la) || isNaN(lo)) { say("緯度・経度を入れてください", "err"); return; } addPoint(la, lo); };
 $("btnClear").onclick = () => { st.pts = []; drawPoints(); };
 $("btnRun").onclick = () => calc(false);

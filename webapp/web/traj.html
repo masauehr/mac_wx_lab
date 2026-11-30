@@ -56,7 +56,10 @@
         <label for="rain">地上の降水（地図）</label>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px"><select id="rain"><option value="0">なし</option><option value="1" selected>1時間降水量</option><option value="3">3時間降水量</option><option value="6">6時間降水量</option></select>
           <input id="rainOp" type="range" min="0.1" max="1" step="0.05" value="0.65" title="降水の濃さ（透明度）"></div>
-        <small id="rainNote">終点の時刻までの降水量を、地図の下に重ねます（領域ごと。細かい領域が上）。</small>
+        <label for="rainT">降水の時刻</label>
+        <div style="display:grid;grid-template-columns:auto auto auto 1fr;gap:4px;align-items:center"><button id="rtPrev" title="1つ前の時刻">◀</button><button id="rtPlay" title="時刻を順に動かす">再生</button><button id="rtNext" title="1つ後の時刻">▶</button><input id="rainT" type="range" min="0" max="0" value="0"></div>
+        <small id="rainTime"></small>
+        <small id="rainNote">その時刻までの降水量を、地図の下に重ねます（領域ごと。細かい領域が上）。軌跡を計算したあとは、その時刻の空気塊の位置を ● で示します。</small>
         <label for="lat">始点 緯度 °N</label><input id="lat" type="number" step="0.01" placeholder="地図をクリック">
         <label for="lon">始点 経度 °E</label><input id="lon" type="number" step="0.01" placeholder="地図をクリック">
       </div>
