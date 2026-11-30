@@ -83,11 +83,62 @@ def start(body):
         meta = dict(name=out.name, label=f"{run['label']}（{run['init']}）{dom['name']} {dom['dx'] / 1000:g}km　{dom['times'][k0][5:].replace('T', ' ')}〜{dom['times'][k1][5:].replace('T', ' ')}UTC",
                     key=run["key"], dom=dom["name"], k0=k0, k1=k1, sub=sub, exag=exag, ztop=ztop, th=th, elev=elev, sweep=sweep, fps=fps, size=size,
                     created=time.strftime("%Y-%m-%d %H:%M:%S"))
-        _job.clear()
-        _job.update(state="running", progress=0, total=n_frames, msg="開始しています…", meta=meta, started=time.time(), tmp=str(tmp))
-        _proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=str(HERE.parent), bufsize=0)
-        threading.Thread(target=_watch, args=(_proc, out), daemon=True).start()
-        return status()
+        return _launch(cmd, out, tmp, meta, n_frames)
+
+
+def _launch(cmd, out, tmp, meta, n_frames, extra_tmp=None):
+    """別プロセスで動画づくりを始める（_lock を持った状態で呼ぶ）"""
+    global _proc
+    _job.clear()
+    _job.update(state="running", progress=0, total=n_frames, msg="開始しています…", meta=meta, started=time.time(), tmp=str(tmp),
+                tmp_file=str(extra_tmp) if extra_tmp else "")
+    _proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=str(HERE.parent), bufsize=0)
+    threading.Thread(target=_watch, args=(_proc, out), daemon=True).start()
+    return status()
+
+
+def start_traj(body):
+    """後方流跡線の動画（trajvideo.py）を始める。指定は /api/traj と同じ（key, end, points, zs, hours）に、window・step_min・fps・size を足したもの"""
+    with _lock:
+        if _job.get("state") == "running":
+            raise RuntimeError("動画を作成中です。終わるか中止してから、もう一度実行してください")
+        runs = {r["key"]: r for r in trajapi.options()["runs"]}
+        run = runs.get(str(body.get("key", "")))
+        if run is None:
+            raise ValueError("その計算結果が見つかりません")
+        end, pts, zs, hours, dt = trajapi.parse_body(body)
+        try:
+            win = int(body.get("window", 1))
+            step_min = int(body.get("step_min", 10))
+            fps = int(body.get("fps", 12))
+        except (TypeError, ValueError):
+            raise ValueError("降水の積算時間・コマの間隔・コマ数/秒が数値ではありません")
+        if win not in (0, 1, 3, 6):
+            raise ValueError("降水の積算時間は 0（なし）・1・3・6 時間にしてください")
+        if step_min not in (5, 10, 15, 20, 30) or not (4 <= fps <= 30):
+            raise ValueError("コマの間隔は 5・10・15・20・30 分、コマ数/秒は 4〜30 にしてください")
+        size = str(body.get("size", "1280x720"))
+        if size not in SIZES:
+            raise ValueError("画像の大きさが正しくありません")
+        n_frames = int(round(hours * 60 / step_min)) + 1 + int(fps * 1.5)
+        if n_frames > 500:
+            raise ValueError(f"コマ数が多すぎます（{n_frames}コマ。500コマまで）。さかのぼる時間を短くするか、コマの間隔を広げてください")
+        OUT.mkdir(exist_ok=True)
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        out = OUT / f"vol_{stamp}.mp4"                     # 立体動画と同じ一覧に載せる（種類は meta の kind で区別）
+        tmp = OUT / f".vol_tmp_{stamp}"
+        prm = OUT / f".trajvid_{stamp}.json"
+        prm.write_text(json.dumps(dict(key=run["key"], end=_iso_min(end), points=[list(p) for p in pts], zs=zs, hours=hours, dt=dt,
+                                       window=win, step_min=step_min, fps=fps, size=size)))
+        cmd = ["nice", "-n", "10", sys.executable, str(HERE / "trajvideo.py"), str(prm), str(out), str(tmp)]
+        meta = dict(name=out.name, kind="traj",
+                    label=f"流跡線　{run['label']}（{run['init']}）終点 {_iso_min(end).replace('T', ' ')}UTC・{hours:g}時間さかのぼる・{len(pts) * len(zs)}本",
+                    key=run["key"], window=win, step_min=step_min, fps=fps, size=size, created=time.strftime("%Y-%m-%d %H:%M:%S"))
+        return _launch(cmd, out, tmp, meta, n_frames, extra_tmp=prm)
+
+
+def _iso_min(dt):
+    return dt.strftime("%Y-%m-%dT%H:%M")
 
 
 def _watch(proc, out):
@@ -115,6 +166,15 @@ def _watch(proc, out):
         else:
             _job.update(state="error", msg="失敗しました: " + last.decode(errors="replace").strip().splitlines()[-1][:300] if last.strip() else "失敗しました")
         _cleanup(_job.get("tmp"))
+        _rm_file(_job.get("tmp_file"))
+
+
+def _rm_file(path):
+    """動画づくりの指定JSON（自分が作った .trajvid_*.json）を消す"""
+    if path:
+        f = Path(path)
+        if f.is_file() and f.name.startswith(".trajvid_") and f.parent == OUT:
+            f.unlink()
 
 
 def _cleanup(tmp):
@@ -133,7 +193,7 @@ def _cleanup(tmp):
 
 def status():
     with _lock:
-        j = {k: v for k, v in _job.items() if k not in ("tmp",)}
+        j = {k: v for k, v in _job.items() if k not in ("tmp", "tmp_file")}
     if j.get("state") == "running":
         j["elapsed"] = round(time.time() - j["started"], 1)
     return j

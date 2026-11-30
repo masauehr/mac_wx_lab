@@ -85,11 +85,8 @@ def options():
         return v
 
 
-def compute(body):
-    key = str(body.get("key", ""))
-    srcs = _sources()
-    if key not in srcs:
-        raise ValueError("その計算結果が見つかりません")
+def parse_body(body):
+    """流跡線の指定（終点の時刻・始点・高度・時間）を検査して、(end, pts, zs, hours, dt) にする"""
     try:
         end = datetime.strptime(str(body["end"])[:16], "%Y-%m-%dT%H:%M")
         pts = [(float(p[0]), float(p[1])) for p in body["points"]]
@@ -104,6 +101,15 @@ def compute(body):
         raise ValueError("さかのぼる時間は 0〜48時間、時間刻みは 10〜120秒にしてください")
     if any(not (-90 <= a <= 90 and -180 <= b <= 180) for a, b in pts) or any(not (0 <= z <= 20000) for z in zs):
         raise ValueError("緯度経度・高度が範囲外です")
+    return end, pts, zs, hours, dt
+
+
+def compute(body):
+    key = str(body.get("key", ""))
+    srcs = _sources()
+    if key not in srcs:
+        raise ValueError("その計算結果が見つかりません")
+    end, pts, zs, hours, dt = parse_body(body)
     t0 = time.time()
     with _lock:
         F = _field(key, srcs[key])

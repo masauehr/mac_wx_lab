@@ -69,6 +69,9 @@ function show(meta, url) {
   $("vtitle").textContent = meta.label;
   $("video").src = url; $("video").play().catch(() => {});
   $("vdl").href = url; $("vdl").hidden = false; $("vdl").download = meta.name;
+  if (meta.kind === "traj") {
+    $("vnote").textContent = `後方流跡線の動画。降水: ${meta.window ? meta.window + "時間降水量" : "なし"}・コマの間隔 ${meta.step_min}分・${meta.fps}コマ/秒・${meta.size}　（作成 ${meta.created}）`;
+  } else
   $("vnote").textContent = `高さ×${meta.exag}・上限${meta.ztop}km・しきい値 ${meta.th.join(" / ")} g/kg・1時間を${meta.sub}分割・${meta.size}　（作成 ${meta.created}）`;
   document.querySelectorAll("#list figure").forEach((f) => f.classList.toggle("on", f.dataset.url === url));
 }

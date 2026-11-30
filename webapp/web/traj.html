@@ -26,6 +26,10 @@
   #tbl th { background:#eef0f4; }
   #tbl td:first-child, #tbl th:first-child { text-align:left; }
   .sw { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; }
+  #vbar { height:10px; background:#e3e6ec; border-radius:5px; overflow:hidden; margin:6px 0; }
+  #vbar i { display:block; height:100%; width:0; background:var(--accent); transition:width .3s; }
+  #vidBar { font-size:13px; margin-top:6px; }
+  #vidBox video { width:100%; background:#000; display:block; margin-top:6px; }
   #msg { font-size:13px; min-height:1.4em; }
   #msg.err { color:#b00; }
   #msg.run { color:#b35c00; font-weight:600; }
@@ -80,8 +84,15 @@
         <a id="pngLink" href="#" target="_blank" hidden>画像を開く</a>
         <button id="btnOv" disabled title="この結果を、通常版（天気図）の降水図などの上に重ねて見ます">通常版の降水図に重ねる</button>
         <a id="ovLink" href="./" target="_blank" hidden>通常版で開く</a>
+        <button id="btnVid" title="いまの設定（始点・高度・時間・降水の表示）で、時間を順に進めながら空気塊が動く様子を動画（mp4）にします">動画(mp4)を作る</button>
+        <select id="vidStep" title="動画のコマの間隔（モデル内の時間）。細かいほど滑らかですが、時間がかかります" style="width:auto"><option value="5">5分ごと</option><option value="10" selected>10分ごと</option><option value="20">20分ごと</option><option value="30">30分ごと</option></select>
       </div>
       <div id="msg"></div>
+      <div id="vidBar" hidden><div id="vbar"><i></i></div><span id="vidMsg"></span> <button id="vidCancel">中止</button></div>
+      <div id="vidBox" hidden>
+        <video id="vid" controls loop muted playsinline></video>
+        <a id="vidDl" href="#" download>動画をダウンロード</a>　<a href="vol.html" target="_blank">作った動画の一覧（立体動画の画面）</a>
+      </div>
     </div>
     <div class="box" id="results" hidden>
       <h2>高度・温位・雲水＋雨水（終点からの時間）</h2>

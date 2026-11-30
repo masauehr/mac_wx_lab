@@ -255,6 +255,41 @@ $("btnJson").onclick = () => {
   a.href = URL.createObjectURL(new Blob([JSON.stringify(st.result, null, 1)], { type: "application/json" }));
   a.download = "trajectory.json"; a.click(); URL.revokeObjectURL(a.href);
 };
+// ---------- 動画（mp4）を作る（別プロセス。立体動画と同じ仕組みで、進み具合を /api/vol_status で見る） ----------
+let vidTimer = null;
+async function makeVideo() {
+  let b;
+  try { b = body(false); } catch (e) { say(e.message, "err"); return; }
+  b.window = +$("rain").value; b.step_min = +$("vidStep").value;
+  try { drawVid(await api("/api/traj_video", b)); pollVid(); } catch (e) { say(e.message, "err"); }
+}
+function drawVid(j) {
+  const run_ = j.state === "running";
+  $("btnVid").disabled = run_;
+  $("vidBar").hidden = !(run_ || j.state === "error" || j.state === "cancelled");
+  $("vidCancel").hidden = !run_;
+  const pct = j.total ? Math.round(100 * (j.progress || 0) / j.total) : 0;
+  $("vbar").firstElementChild.style.width = (j.state === "done" ? 100 : pct) + "%";
+  if (run_) $("vidMsg").textContent = "動画を作成中: " + j.msg + "（" + pct + "%・経過 " + j.elapsed + "秒）";
+  else if (j.state === "error") $("vidMsg").textContent = j.msg;
+  else if (j.state === "cancelled") $("vidMsg").textContent = "中止しました";
+  else if (j.state === "done" && j.meta && j.meta.kind === "traj") {
+    $("vidBox").hidden = false; $("vid").src = j.url; $("vid").play().catch(() => {});
+    $("vidDl").href = j.url; $("vidDl").download = j.meta.name;
+    say("動画ができました（" + j.took + "秒）。下のプレーヤーで再生できます。");
+  }
+  return j;
+}
+function pollVid() {
+  clearTimeout(vidTimer);
+  vidTimer = setTimeout(async () => {
+    let j; try { j = drawVid(await api("/api/vol_status")); } catch (e) { say("動画の状態を取得できません: " + e.message, "err"); return; }
+    if (j.state === "running") pollVid();
+  }, 1000);
+}
+$("btnVid").onclick = makeVideo;
+$("vidCancel").onclick = async () => { await api("/api/vol_cancel", {}); pollVid(); };
+
 // 通常版の降水図に重ねる: 結果をブラウザに保存（通常版が読む）。通常版の同じ図（初期時刻・モデル・降水図・終点の時刻）を開くリンクを出す
 $("btnOv").onclick = () => {
   if (!st.result) return;
