@@ -6,7 +6,7 @@ const COLORS = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b"
   "#0b3d91", "#b35c00", "#116611", "#8b0000", "#4b2a7b", "#5a3a2a", "#a02d77", "#444444"];
 const DOM_COLORS = { d01: "#1a4fd0", d02: "#d05a1a", d03: "#1a9a4a" };
 const st = { opts: null, pts: [], result: null };
-let map = null, domLayer = null, ptLayer = null, resLayer = null;
+let map = null, domLayer = null, ptLayer = null, resLayer = null, rainLayer = null, rainSeq = 0;
 
 const api = async (path, body) => {
   const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : undefined);
@@ -24,6 +24,9 @@ function initMap() {
   if (!window.L) { $("map").innerHTML = "<p style='padding:12px'>地図の部品（Leaflet）を読み込めませんでした（ネットワークを確認してください）。緯度経度を入力して「この緯度経度を追加」で始点を決められます。</p>"; return; }
   map = L.map("map", { zoomControl: true }).setView([26.3, 127.9], 8);
   L.tileLayer("https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "<a href='https://maps.gsi.go.jp/development/ichiran.html' target='_blank'>国土地理院</a>" }).addTo(map);
+  map.createPane("rain"); map.getPane("rain").style.zIndex = 250;           // 降水は、枠・軌跡より下、地図タイルより上
+  map.getPane("rain").style.pointerEvents = "none";
+  rainLayer = L.layerGroup().addTo(map);
   domLayer = L.layerGroup().addTo(map); ptLayer = L.layerGroup().addTo(map); resLayer = L.layerGroup().addTo(map);
   map.on("click", (e) => { addPoint(e.latlng.lat, e.latlng.lng); });
 }
@@ -156,9 +159,26 @@ async function load() {
   initMap();
   try { st.opts = await api("/api/traj_options"); } catch (e) { say("計算結果の一覧を取得できません: " + e.message + (/not found|404/.test(e.message) ? "　→ サーバーが古い可能性があります。ターミナルで bash webapp/start.sh を実行し直してください（停止は Ctrl+C）" : ""), "err"); return; }
   if (!st.opts.runs.length) { say("流跡線を計算できる WRF の結果がありません。", "err"); return; }
-  fillRun();
+  fillRun(); drawRain();
 }
-$("run").onchange = () => { st.result = null; $("results").hidden = true; if (resLayer) resLayer.clearLayers(); $("btnPng").disabled = $("btnJson").disabled = true; fillEnd(); drawDomains(); };
+// ---------- 地上の降水量（地図の下に重ねる） ----------
+async function drawRain() {
+  if (!map) return;
+  const win = +$("rain").value, seq = ++rainSeq;
+  rainLayer.clearLayers(); $("rainLegend").innerHTML = "";
+  if (!win) { $("rainNote").textContent = "降水は表示しません。"; return; }
+  let r;
+  try { r = await api("/api/traj_rain", { key: $("run").value, end: $("end").value, window: win }); } catch (e) { if (seq === rainSeq) $("rainNote").textContent = "降水図を作れません: " + e.message; return; }
+  if (seq !== rainSeq) return;                                           // 古い要求の結果は捨てる
+  r.layers.forEach((l) => L.imageOverlay(l.url, l.bounds, { pane: "rain", opacity: +$("rainOp").value, interactive: false }).addTo(rainLayer));
+  $("rainNote").textContent = r.layers.length ? $("end").value.replace("T", " ") + "UTC までの" + win + "時間降水量（領域: " + r.layers.map((l) => l.dom).join("・") + "）"
+    : "この時刻には、その積算時間の降水データがありません（計算の開始直後など）。終点の時刻を遅くするか、積算時間を短くしてください。";
+  $("rainLegend").innerHTML = r.layers.length ? "降水量 [mm]: " + r.legend.map((k) => '<span class="sw" style="background:' + k.color + '"></span>' + k.label).join("　") : "";
+}
+$("rain").onchange = drawRain; $("end").addEventListener("change", drawRain);
+$("rainOp").oninput = () => rainLayer && rainLayer.eachLayer((l) => l.setOpacity(+$("rainOp").value));
+
+$("run").onchange = () => { st.result = null; $("results").hidden = true; if (resLayer) resLayer.clearLayers(); $("btnPng").disabled = $("btnJson").disabled = true; fillEnd(); drawDomains(); drawRain(); };
 $("btnAdd").onclick = () => { const la = parseFloat($("lat").value), lo = parseFloat($("lon").value); if (isNaN(la) || isNaN(lo)) { say("緯度・経度を入れてください", "err"); return; } addPoint(la, lo); };
 $("btnClear").onclick = () => { st.pts = []; drawPoints(); };
 $("btnRun").onclick = () => calc(false);

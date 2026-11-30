@@ -123,3 +123,75 @@ def compute(body):
             T.plot(F, [t for t in trajs if t["rec"]], out, f"後方流跡線  {srcs[key]['label']}  終点 {end:%Y-%m-%d %H}UTC（{hours:g}時間さかのぼる）")
             url = f"/custom_out/{out.name}"
     return dict(trajs=trajs, png=url, elapsed=round(time.time() - t0, 1), end=_iso(end), hours=hours)
+
+
+# ---------- 地上の降水量の平面図（地図に重ねる画像） ----------
+RAIN_LEVELS = [0.1, 1, 5, 10, 20, 30, 50, 80]                        # 1時間降水量 [mm] の区切り（気象庁の配色に近い）
+RAIN_COLORS = ["#d9efff", "#a0d2ff", "#2182ff", "#0041ff", "#faf500", "#ff9900", "#ff2800", "#b40068"]
+RAIN_SCALE = {1: 1.0, 3: 2.0, 6: 3.0}                                # 積算時間ごとに区切りを広げる
+
+
+def _hex(c):
+    return [int(c[i:i + 2], 16) for i in (1, 3, 5)]
+
+
+def rain(body):
+    """終点の時刻までの1・3・6時間降水量（積算の差）を、領域ごとの透明PNG（緯度経度の範囲つき）で返す。
+    Leaflet の imageOverlay は、緯度をメルカトル座標で線形に配置するので、画像の行もメルカトル座標で等間隔に作る"""
+    import hashlib
+    import numpy as np
+    from PIL import Image
+    key = str(body.get("key", ""))
+    srcs = _sources()
+    if key not in srcs:
+        raise ValueError("その計算結果が見つかりません")
+    try:
+        t = datetime.strptime(str(body["end"])[:16], "%Y-%m-%dT%H:%M")
+        win = int(body.get("window", 1))
+    except (KeyError, ValueError, TypeError):
+        raise ValueError("終点の時刻と積算時間を指定してください")
+    if win not in RAIN_SCALE:
+        raise ValueError("積算時間は 1・3・6 時間のいずれかにしてください")
+    lv = [v * RAIN_SCALE[win] for v in RAIN_LEVELS]
+    lut = np.array([[0, 0, 0, 0]] + [_hex(c) + [255] for c in RAIN_COLORS], dtype=np.uint8)
+    OUT = HERE / "custom_out"
+    OUT.mkdir(exist_ok=True)
+    layers = []
+    with _lock:
+        F = _field(key, srcs[key])
+        for d in sorted(F.doms, key=lambda d: -d.dx):                # 粗い領域から（細かい領域を上に重ねる）
+            i1 = next((i for i, x in enumerate(d.times) if abs((x - t).total_seconds()) < 1), None)
+            i0 = next((i for i, x in enumerate(d.times) if abs((t - x).total_seconds() - win * 3600) < 1), None)
+            if i1 is None or i0 is None:
+                continue                                              # この領域には、その時刻・積算の期間が無い（開始前など）
+            sig = hashlib.md5(f"{key}|{d.name}|{t:%Y%m%d%H%M}|{win}|{d.path.stat().st_mtime_ns}".encode()).hexdigest()[:12]
+            png = OUT / f"rain_{sig}.png"
+            la, lo = np.asarray(d.ds["XLAT"][0]), np.asarray(d.ds["XLONG"][0])
+            s, n, w, e = float(la.min()), float(la.max()), float(lo.min()), float(lo.max())
+            if not png.exists():
+                ds = d.ds
+                R = (np.asarray(ds["RAINC"][i1]) + np.asarray(ds["RAINNC"][i1])) - (np.asarray(ds["RAINC"][i0]) + np.asarray(ds["RAINNC"][i0]))
+                R = np.maximum(R, 0).astype(np.float32)
+                step = d.dx / 111320.0 * 0.7                           # 格子より少し細かく
+                W = int(min(1500, max(50, round((e - w) / (step / max(0.2, np.cos(np.radians((s + n) / 2))))))))
+                ym = lambda p: np.log(np.tan(np.pi / 4 + np.radians(p) / 2))
+                y_top, y_bot = ym(n), ym(s)
+                H = int(min(1500, max(50, round(W * (y_top - y_bot) / np.radians(e - w)))))
+                ys = np.linspace(y_top, y_bot, H)
+                lat = np.degrees(2 * np.arctan(np.exp(ys)) - np.pi / 2)
+                lon = np.linspace(w, e, W)
+                LON, LAT = np.meshgrid(lon, lat)
+                X, Y = F.inv.transform(LON, LAT)
+                fx, fy = (X - d.x00) / d.dx, (Y - d.y00) / d.dx
+                ok = (fx >= 0) & (fx <= d.nx - 1) & (fy >= 0) & (fy <= d.ny - 1)
+                fxc, fyc = np.clip(fx, 0, d.nx - 1.001), np.clip(fy, 0, d.ny - 1.001)
+                i, j = fxc.astype(int), fyc.astype(int)
+                a, b = fxc - i, fyc - j
+                V = (1 - a) * (1 - b) * R[j, i] + a * (1 - b) * R[j, i + 1] + (1 - a) * b * R[j + 1, i] + a * b * R[j + 1, i + 1]
+                idx = np.digitize(V, lv)                              # 0 は最小の区切り未満（透明）
+                img = lut[idx]
+                img[~ok] = 0
+                Image.fromarray(img, "RGBA").save(png, optimize=True)
+            layers.append(dict(dom=d.name, dx=d.dx, url=f"/custom_out/{png.name}", bounds=[[s, w], [n, e]]))
+    legend = [dict(label=f"{lv[k]:g}〜" if k == len(lv) - 1 else f"{lv[k]:g}〜{lv[k + 1]:g}", color=RAIN_COLORS[k]) for k in range(len(lv))]
+    return dict(layers=layers, legend=legend, window=win, end=_iso(t))

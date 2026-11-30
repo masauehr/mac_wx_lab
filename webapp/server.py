@@ -267,6 +267,14 @@ class H(BaseHTTPRequestHandler):
                 except Exception as e:  # noqa: BLE001  描画の失敗は画面にメッセージで返す
                     return self._send(500, {"error": f"作図に失敗しました: {type(e).__name__}: {e}"})
                 return self._send(200, {"url": f"/custom_out/{out.name}", "note": note})
+            if path == "/api/traj_rain":
+                import trajapi
+                try:
+                    return self._send(200, trajapi.rain(body))
+                except ValueError as e:
+                    return self._send(400, {"error": str(e)})
+                except Exception as e:  # noqa: BLE001
+                    return self._send(500, {"error": f"降水図の作成に失敗しました: {type(e).__name__}: {e}"})
             if path == "/api/traj":
                 import trajapi
                 try:
