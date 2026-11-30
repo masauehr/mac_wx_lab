@@ -1,0 +1,177 @@
+"use strict";
+// 後方流跡線の画面（ローカル専用）。地図をクリックして始点を決め、/api/traj で計算し、地図とグラフに描く。
+const $ = (id) => document.getElementById(id);
+const pad = (n, w = 2) => String(n).padStart(w, "0");
+const COLORS = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf",
+  "#0b3d91", "#b35c00", "#116611", "#8b0000", "#4b2a7b", "#5a3a2a", "#a02d77", "#444444"];
+const DOM_COLORS = { d01: "#1a4fd0", d02: "#d05a1a", d03: "#1a9a4a" };
+const st = { opts: null, pts: [], result: null };
+let map = null, domLayer = null, ptLayer = null, resLayer = null;
+
+const api = async (path, body) => {
+  const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : undefined);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.status);
+  return j;
+};
+const say = (t, cls = "") => { const m = $("msg"); m.textContent = t; m.className = cls; };
+const fmtInit = (s) => `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)} ${s.slice(8)}UTC`;
+const isoToJst = (iso) => { const d = new Date(iso + ":00Z"); const j = new Date(d.getTime() + 9 * 3600e3); return `${pad(j.getUTCMonth() + 1)}/${pad(j.getUTCDate())} ${pad(j.getUTCHours())}時JST`; };
+const run = () => st.opts.runs.find((r) => r.key === $("run").value);
+
+// ---------- 地図 ----------
+function initMap() {
+  if (!window.L) { $("map").innerHTML = "<p style='padding:12px'>地図の部品（Leaflet）を読み込めませんでした（ネットワークを確認してください）。緯度経度を入力して「この緯度経度を追加」で始点を決められます。</p>"; return; }
+  map = L.map("map", { zoomControl: true }).setView([26.3, 127.9], 8);
+  L.tileLayer("https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "<a href='https://maps.gsi.go.jp/development/ichiran.html' target='_blank'>国土地理院</a>" }).addTo(map);
+  domLayer = L.layerGroup().addTo(map); ptLayer = L.layerGroup().addTo(map); resLayer = L.layerGroup().addTo(map);
+  map.on("click", (e) => { addPoint(e.latlng.lat, e.latlng.lng); });
+}
+function drawDomains() {
+  if (!map) return;
+  domLayer.clearLayers();
+  const r = run();
+  for (const d of r.domains) L.polyline(d.outline, { color: DOM_COLORS[d.name] || "#888", weight: 1.5, dashArray: "5 4" }).bindTooltip(`${d.name}（${d.dx / 1000}km）`, { sticky: true }).addTo(domLayer);
+  const big = r.domains[r.domains.length - 1];                 // 最も粗い領域（最後に並ぶ）
+  map.fitBounds(L.latLngBounds(big.outline), { padding: [10, 10] });
+}
+function drawPoints() {
+  if (map) {
+    ptLayer.clearLayers();
+    st.pts.forEach((p, i) => L.circleMarker([p[0], p[1]], { radius: 6, color: "#c00", fillColor: "#fff", fillOpacity: 1, weight: 2 }).bindTooltip(`${i + 1}`, { permanent: true, direction: "right", offset: [6, 0] }).addTo(ptLayer));
+  }
+  const box = $("pts"); box.innerHTML = "";
+  st.pts.forEach((p, i) => {
+    const s = document.createElement("span");
+    s.textContent = `${i + 1}: ${p[0].toFixed(2)}N ${p[1].toFixed(2)}E`;
+    const b = document.createElement("button"); b.textContent = "×"; b.title = "削除";
+    b.onclick = () => { st.pts.splice(i, 1); drawPoints(); };
+    s.appendChild(b); box.appendChild(s);
+  });
+}
+function addPoint(lat, lon) {
+  if (st.pts.length >= 12) { say("始点は12地点までです", "err"); return; }
+  st.pts.push([Math.round(lat * 1000) / 1000, Math.round(lon * 1000) / 1000]);
+  $("lat").value = lat.toFixed(2); $("lon").value = lon.toFixed(2);
+  drawPoints(); say("");
+}
+
+// ---------- 選択肢 ----------
+function fillRun() {
+  const sel = $("run");
+  sel.innerHTML = st.opts.runs.map((r) => `<option value="${r.key}">${fmtInit(r.init)}　${r.label}</option>`).join("");
+  fillEnd(); drawDomains();
+}
+function fillEnd() {
+  const r = run(), sel = $("end");
+  const a = new Date(r.first + ":00Z").getTime(), b = new Date(r.last + ":00Z").getTime();
+  const opts = [];
+  for (let t = a; t <= b; t += 3600e3) { const iso = new Date(t).toISOString().slice(0, 16); opts.push(`<option value="${iso}">${iso.replace("T", " ")}UTC（${isoToJst(iso)}）</option>`); }
+  sel.innerHTML = opts.join("");
+  sel.value = new Date(b).toISOString().slice(0, 16);           // 既定は最後の時刻
+  const span = Math.round((b - a) / 3600e3);
+  $("hours").value = Math.min(12, span || 1);
+}
+
+// ---------- 計算と表示 ----------
+function body(png) {
+  const zs = $("zs").value.split(",").map((s) => parseFloat(s)).filter((v) => !isNaN(v));
+  if (!st.pts.length) throw new Error("始点がありません。地図をクリックするか、緯度経度を入れて「この緯度経度を追加」を押してください");
+  if (!zs.length) throw new Error("終点の高度を入れてください（例: 500,1500,3000）");
+  return { key: $("run").value, end: $("end").value, points: st.pts, zs, hours: +$("hours").value, png: !!png };
+}
+async function calc(png) {
+  let b;
+  try { b = body(png); } catch (e) { say(e.message, "err"); return; }
+  $("btnRun").disabled = $("btnPng").disabled = true;
+  say(`計算中…（${st.pts.length * b.zs.length}本。数秒〜数十秒かかります）`, "run");
+  try {
+    const r = await api("/api/traj", b);
+    st.result = r; draw(r);
+    say(`完了（${r.elapsed}秒）`);
+    if (r.png) { $("pngLink").hidden = false; $("pngLink").href = r.png; window.open(r.png, "_blank"); }
+    $("btnPng").disabled = $("btnJson").disabled = false;
+  } catch (e) { say(e.message, "err"); }
+  $("btnRun").disabled = false; $("btnPng").disabled = !st.result;
+}
+
+function draw(r) {
+  $("results").hidden = false;
+  const ok = r.trajs.filter((t) => t.rec.length);
+  if (map) {
+    resLayer.clearLayers();
+    const all = [];
+    r.trajs.forEach((t, i) => {
+      if (!t.rec.length) return;
+      const c = COLORS[i % COLORS.length], ll = t.rec.map((p) => [p.lat, p.lon]);
+      all.push(...ll);
+      L.polyline(ll, { color: c, weight: 3, opacity: 0.85 }).addTo(resLayer);
+      t.rec.filter((p) => Math.abs(p.hours_before - Math.round(p.hours_before)) < 1e-6).forEach((p) => {       // 1時間ごとの印
+        L.circleMarker([p.lat, p.lon], { radius: 3.5, color: c, fillColor: "#fff", fillOpacity: 1, weight: 1.5 })
+          .bindTooltip(`${t.label}　${p.hours_before.toFixed(0)}時間前　高度 ${p.z.toFixed(0)}m　${p.p.toFixed(0)}hPa　θ ${p.theta.toFixed(1)}K　(${p.dom})`).addTo(resLayer);
+      });
+      L.circleMarker(ll[0], { radius: 6, color: "#000", fillColor: c, fillOpacity: 1, weight: 2 }).bindTooltip(`終点 ${t.label}`).addTo(resLayer);
+    });
+    if (all.length) map.fitBounds(L.latLngBounds(all), { padding: [30, 30] });
+  }
+  chart("cz", "高度 [m]", ok, (p) => p.z);
+  chart("cth", "温位 [K]", ok, (p) => p.theta);
+  chart("cq", "雲水＋雨水 [g/kg]", ok, (p) => p.qc + p.qr);
+  const rows = r.trajs.map((t, i) => {
+    const sw = `<span class="sw" style="background:${COLORS[i % COLORS.length]}"></span>`;
+    if (!t.rec.length) return `<tr><td>${sw}${t.label}</td><td colspan="5">${t.reason}</td></tr>`;
+    const o = t.rec[t.rec.length - 1];
+    return `<tr><td>${sw}${t.label}</td><td>${o.hours_before.toFixed(1)}h前</td><td>${o.lat.toFixed(2)}N ${o.lon.toFixed(2)}E</td><td>${o.z.toFixed(0)}</td><td>${o.dom}</td><td style="text-align:left">${t.reason}</td></tr>`;
+  });
+  $("tbl").innerHTML = `<tr><th>終点（緯度経度・高度）</th><th>さかのぼった時間</th><th>出発点</th><th>高度 [m]</th><th>領域</th><th>備考</th></tr>` + rows.join("");
+}
+
+function chart(id, ylabel, trajs, f) {
+  const cv = $(id), dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, W, H);
+  const L0 = 52, R0 = 8, T0 = 8, B0 = 22;
+  const xs = trajs.flatMap((t) => t.rec.map((p) => -p.hours_before)), ys = trajs.flatMap((t) => t.rec.map(f));
+  if (!xs.length) return;
+  let x0 = Math.min(...xs), x1 = 0, y0 = Math.min(...ys), y1 = Math.max(...ys);
+  if (y1 - y0 < 1e-9) { y0 -= 1; y1 += 1; }
+  const m = (y1 - y0) * 0.06; y0 -= m; y1 += m;
+  const X = (v) => L0 + (v - x0) / (x1 - x0 || 1) * (W - L0 - R0), Y = (v) => H - B0 - (v - y0) / (y1 - y0) * (H - B0 - T0);
+  g.font = "11px sans-serif"; g.fillStyle = "#555"; g.strokeStyle = "#e3e6ec"; g.lineWidth = 1;
+  const nice = (a, b, n) => { const s = (b - a) / n, p = Math.pow(10, Math.floor(Math.log10(s))), k = [1, 2, 5, 10].find((q) => q * p >= s) * p; const out = []; for (let v = Math.ceil(a / k) * k; v <= b; v += k) out.push(v); return out; };
+  nice(y0, y1, 4).forEach((v) => { g.beginPath(); g.moveTo(L0, Y(v)); g.lineTo(W - R0, Y(v)); g.stroke(); g.textAlign = "right"; g.fillText(Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1).replace(/\.0$/, ""), L0 - 4, Y(v) + 4); });
+  nice(x0, x1, 6).forEach((v) => { g.beginPath(); g.moveTo(X(v), T0); g.lineTo(X(v), H - B0); g.stroke(); g.textAlign = "center"; g.fillText(v.toFixed(0), X(v), H - 8); });
+  g.save(); g.translate(11, (H - B0) / 2 + 20); g.rotate(-Math.PI / 2); g.textAlign = "center"; g.fillText(ylabel, 0, 0); g.restore();
+  g.textAlign = "right"; g.fillText("終点からの時間 [h]", W - R0 - 4, T0 + 12);
+  st.result.trajs.forEach((t, i) => {
+    if (!t.rec.length) return;
+    g.strokeStyle = COLORS[i % COLORS.length]; g.lineWidth = 1.8; g.beginPath();
+    t.rec.forEach((p, k) => { const x = X(-p.hours_before), y = Y(f(p)); k ? g.lineTo(x, y) : g.moveTo(x, y); });
+    g.stroke();
+  });
+}
+
+// ---------- 初期化 ----------
+async function load() {
+  initMap();
+  try { st.opts = await api("/api/traj_options"); } catch (e) { say("計算結果の一覧を取得できません: " + e.message, "err"); return; }
+  if (!st.opts.runs.length) { say("流跡線を計算できる WRF の結果がありません。", "err"); return; }
+  fillRun();
+}
+$("run").onchange = () => { st.result = null; $("results").hidden = true; if (resLayer) resLayer.clearLayers(); $("btnPng").disabled = $("btnJson").disabled = true; fillEnd(); drawDomains(); };
+$("btnAdd").onclick = () => { const la = parseFloat($("lat").value), lo = parseFloat($("lon").value); if (isNaN(la) || isNaN(lo)) { say("緯度・経度を入れてください", "err"); return; } addPoint(la, lo); };
+$("btnClear").onclick = () => { st.pts = []; drawPoints(); };
+$("btnRun").onclick = () => calc(false);
+$("btnPng").onclick = () => calc(true);
+$("btnJson").onclick = () => {
+  if (!st.result) return;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(st.result, null, 1)], { type: "application/json" }));
+  a.download = "trajectory.json"; a.click(); URL.revokeObjectURL(a.href);
+};
+window.addEventListener("resize", () => {            // 幅が変わったら、グラフだけ描き直す（地図の位置は動かさない）
+  if (!st.result) return;
+  const ok = st.result.trajs.filter((t) => t.rec.length);
+  chart("cz", "高度 [m]", ok, (p) => p.z); chart("cth", "温位 [K]", ok, (p) => p.theta); chart("cq", "雲水＋雨水 [g/kg]", ok, (p) => p.qc + p.qr);
+});
+load();

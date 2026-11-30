@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>後方流跡線（WRF）</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<link rel="stylesheet" href="style.css">
+<style>
+  main { max-width:1600px; }
+  #layout { display:grid; grid-template-columns:minmax(380px,1fr) minmax(380px,1fr); gap:12px; align-items:start; }
+  @media (max-width:900px) { #layout { grid-template-columns:1fr; } }
+  #map { height:560px; border:1px solid var(--line); background:#dde; }
+  #panel { display:grid; gap:10px; }
+  .box { background:#fff; border:1px solid var(--line); padding:8px 10px; }
+  .box h2 { font-size:14px; margin:0 0 6px; }
+  .form { display:grid; grid-template-columns:auto 1fr; gap:6px 10px; align-items:center; font-size:13px; }
+  .form input, .form select { font:inherit; padding:3px 6px; border:1px solid var(--line); border-radius:5px; width:100%; }
+  #pts { font-size:13px; margin:4px 0; }
+  #pts span { display:inline-block; background:#eef0f4; border-radius:12px; padding:1px 4px 1px 9px; margin:2px 4px 2px 0; }
+  #pts button { border:none; background:none; padding:0 5px; color:#a33; cursor:pointer; }
+  canvas.chart { width:100%; height:150px; background:#fff; border:1px solid var(--line); display:block; margin-bottom:6px; }
+  #tbl { border-collapse:collapse; font-size:12px; width:100%; }
+  #tbl th, #tbl td { border:1px solid var(--line); padding:2px 6px; text-align:right; }
+  #tbl th { background:#eef0f4; }
+  #tbl td:first-child, #tbl th:first-child { text-align:left; }
+  .sw { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; }
+  #msg { font-size:13px; min-height:1.4em; }
+  #msg.err { color:#b00; }
+  #msg.run { color:#b35c00; font-weight:600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>後方流跡線</h1>
+  <a href="./" title="通常の数値予報ビューアへ戻る">通常版へ</a>
+  <a href="nest.html" title="ネスト実験の領域ごとの表示">ネスト実験</a>
+</header>
+<p id="caveat">WRF の結果から、<b>空気塊がどこから来たか</b>を、時間をさかのぼって計算します（ローカル専用）。出力が1時間ごとのため、時間補間の誤差があります。<b>予報として使わないでください</b>。</p>
+<main>
+<div id="layout">
+  <div>
+    <div id="map"></div>
+    <p class="note">地図をクリックすると、始点を追加します（最大12地点）。点線の枠は WRF の計算領域です。青=d01、橙=d02、緑=d03。</p>
+  </div>
+  <div id="panel">
+    <div class="box">
+      <h2>設定</h2>
+      <div class="form">
+        <label for="run">計算結果</label><select id="run"></select>
+        <label for="end">終点の時刻（UTC）</label><select id="end"></select>
+        <label for="zs">終点の高度 [m]</label><input id="zs" value="500,1500,3000" title="カンマ区切り（最大8個、地面からではなく海抜）">
+        <label for="hours">さかのぼる時間 [h]</label><input id="hours" type="number" value="12" min="1" max="48" step="1">
+        <label for="lat">始点 緯度 °N</label><input id="lat" type="number" step="0.01" placeholder="地図をクリック">
+        <label for="lon">始点 経度 °E</label><input id="lon" type="number" step="0.01" placeholder="地図をクリック">
+      </div>
+      <div class="row">
+        <button id="btnAdd">この緯度経度を追加</button>
+        <button id="btnClear">始点をクリア</button>
+      </div>
+      <div id="pts"></div>
+      <div class="row">
+        <button id="btnRun" class="primary">計算</button>
+        <button id="btnPng" title="図（地図＋高度・温位・水物質）を画像にします" disabled>図(PNG)を作る</button>
+        <button id="btnJson" disabled>JSONを保存</button>
+        <a id="pngLink" href="#" target="_blank" hidden>画像を開く</a>
+      </div>
+      <div id="msg"></div>
+    </div>
+    <div class="box" id="results" hidden>
+      <h2>高度・温位・雲水＋雨水（終点からの時間）</h2>
+      <canvas class="chart" id="cz"></canvas>
+      <canvas class="chart" id="cth"></canvas>
+      <canvas class="chart" id="cq"></canvas>
+      <h2>どこから来たか</h2>
+      <table id="tbl"></table>
+    </div>
+  </div>
+</div>
+</main>
+<footer>背景地図: <a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院（淡色地図）</a>を、この画面を開いたときにブラウザが読み込みます（画像は保存・配布しません）。</footer>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script src="traj.js"></script>
+</body>
+</html>

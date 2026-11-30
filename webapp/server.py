@@ -185,6 +185,9 @@ class H(BaseHTTPRequestHandler):
         if path == "/api/custom_options":
             import customchart
             return self._send(200, customchart.options())
+        if path == "/api/traj_options":
+            import trajapi
+            return self._send(200, trajapi.options())
         if path == "/api/custom_history":
             import customchart
             return self._send(200, {"items": customchart.history()})
@@ -243,6 +246,14 @@ class H(BaseHTTPRequestHandler):
                 except Exception as e:  # noqa: BLE001  描画の失敗は画面にメッセージで返す
                     return self._send(500, {"error": f"作図に失敗しました: {type(e).__name__}: {e}"})
                 return self._send(200, {"url": f"/custom_out/{out.name}", "note": note})
+            if path == "/api/traj":
+                import trajapi
+                try:
+                    return self._send(200, trajapi.compute(body))
+                except ValueError as e:
+                    return self._send(400, {"error": str(e)})
+                except Exception as e:  # noqa: BLE001  計算の失敗は画面にメッセージで返す
+                    return self._send(500, {"error": f"計算に失敗しました: {type(e).__name__}: {e}"})
             if path == "/api/cancel":
                 return self._send(200, {"cancelled": jobs.cancel()})
         except (ValueError, RuntimeError) as e:

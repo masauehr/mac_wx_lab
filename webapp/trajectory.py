@@ -1,9 +1,10 @@
 """WRF の出力から、後方流跡線（空気塊がどこから来たか）を計算する。
 
-使い方（試作）:
+使い方（コマンド）:
   python webapp/trajectory.py <実験の出力ディレクトリ> --end 2026112618 --lat 26.3 --lon 127.8 \\
       --z 500,1500,3000 --hours 12 --out webapp/custom_out/traj_test.png
   <実験の出力ディレクトリ> は runs/<初期時刻>/wrfx/<実験ID>（wrfout_d01, wrfout_d02, ... を含む）
+画面（http://127.0.0.1:8795/traj.html）からは、webapp/trajapi.py 経由でこのモジュールを使う。
 
 方法:
   - 風 (u, v, w) を、水平は双一次・鉛直は高度で線形・時間は出力の前後フレームで線形に補間する
@@ -12,6 +13,7 @@
   - 位置は、全領域に共通の Lambert 投影（メートル）で持つ。緯度経度へは pyproj で戻す
   - 地図投影の拡大率（map factor）は、約1なので無視している（試作）
   - 空気塊が地面より下へ入らないように、高度を地形＋10m で下げ止めする
+  - 複数の空気塊は同じ時刻で一緒に進める（読み込んだフレームを共有して、読み込みを減らす）
 """
 import argparse
 import json
@@ -25,6 +27,7 @@ from pyproj import Transformer
 G = 9.80665
 EPOCH = "%Y-%m-%d_%H:%M:%S"
 MARGIN = 3            # 領域の端から何格子を内側とみなすか（境界の緩和帯を避ける）
+GROUPS = {"z": "w", "u": "w", "v": "w", "w": "w", "p": "s", "th": "s", "qv": "s", "qc": "s", "qr": "s"}   # 読み込みの単位（風の組・スカラーの組）
 
 
 class Out(Exception):
@@ -33,9 +36,8 @@ class Out(Exception):
 
 def _proj(ds):
     """WRF の Lambert 投影（球面・半径6370km）。全領域で共通"""
-    a = ds
     return Transformer.from_crs(
-        f"+proj=lcc +lat_1={a.TRUELAT1} +lat_2={a.TRUELAT2} +lat_0={a.MOAD_CEN_LAT} +lon_0={a.STAND_LON} +a=6370000 +b=6370000 +units=m +no_defs",
+        f"+proj=lcc +lat_1={ds.TRUELAT1} +lat_2={ds.TRUELAT2} +lat_0={ds.MOAD_CEN_LAT} +lon_0={ds.STAND_LON} +a=6370000 +b=6370000 +units=m +no_defs",
         "EPSG:4326", always_xy=True)
 
 
@@ -44,6 +46,7 @@ class Dom:
 
     def __init__(self, name, path):
         self.name = name
+        self.path = Path(path)
         self.ds = nc.Dataset(path)
         ds = self.ds
         self.dx = float(ds.DX)
@@ -56,26 +59,38 @@ class Dom:
         self.hgt = np.asarray(ds["HGT"][0], dtype=np.float32)
         self._cache = {}
 
-    def frame(self, k):
-        """k 番目の出力の、質量点に直した場（高度・風・温位など）。最近の数フレームだけ保持"""
-        if k in self._cache:
-            return self._cache[k]
+    def outline(self, n=40):
+        """領域の外周（緯度経度）。画面に枠を描くため"""
+        la, lo = np.asarray(self.ds["XLAT"][0]), np.asarray(self.ds["XLONG"][0])
+        edge = np.concatenate([np.c_[lo[0, :], la[0, :]], np.c_[lo[:, -1], la[:, -1]], np.c_[lo[-1, ::-1], la[-1, ::-1]], np.c_[lo[::-1, 0], la[::-1, 0]]])
+        step = max(1, len(edge) // n)
+        return [[float(a), float(b)] for b, a in edge[::step]] + [[float(edge[0][1]), float(edge[0][0])]]   # [緯度, 経度]
+
+    def _load(self, k, group):
         ds = self.ds
         f = {}
-        ph = (np.asarray(ds["PH"][k]) + np.asarray(ds["PHB"][k])) / G          # 鉛直に半整数（stag）の高度
-        f["z"] = (0.5 * (ph[:-1] + ph[1:])).astype(np.float32)                  # 質量面の高度
-        U, V, W = np.asarray(ds["U"][k]), np.asarray(ds["V"][k]), np.asarray(ds["W"][k])
-        f["u"] = (0.5 * (U[:, :, :-1] + U[:, :, 1:])).astype(np.float32)
-        f["v"] = (0.5 * (V[:, :-1, :] + V[:, 1:, :])).astype(np.float32)
-        f["w"] = (0.5 * (W[:-1] + W[1:])).astype(np.float32)
-        f["p"] = (np.asarray(ds["P"][k]) + np.asarray(ds["PB"][k])).astype(np.float32)
-        f["th"] = (np.asarray(ds["T"][k]) + 300.0).astype(np.float32)           # 温位（K）
-        for key, var in (("qv", "QVAPOR"), ("qc", "QCLOUD"), ("qr", "QRAIN")):
-            f[key] = np.asarray(ds[var][k], dtype=np.float32)
-        if len(self._cache) > 6:
-            self._cache.pop(next(iter(self._cache)))
-        self._cache[k] = f
+        if group == "w":
+            ph = (np.asarray(ds["PH"][k]) + np.asarray(ds["PHB"][k])) / G          # 鉛直に半整数（stag）の高度
+            f["z"] = (0.5 * (ph[:-1] + ph[1:])).astype(np.float32)                  # 質量面の高度
+            U, V, W = np.asarray(ds["U"][k]), np.asarray(ds["V"][k]), np.asarray(ds["W"][k])
+            f["u"] = (0.5 * (U[:, :, :-1] + U[:, :, 1:])).astype(np.float32)
+            f["v"] = (0.5 * (V[:, :-1, :] + V[:, 1:, :])).astype(np.float32)
+            f["w"] = (0.5 * (W[:-1] + W[1:])).astype(np.float32)
+        else:
+            f["p"] = (np.asarray(ds["P"][k]) + np.asarray(ds["PB"][k])).astype(np.float32)
+            f["th"] = (np.asarray(ds["T"][k]) + 300.0).astype(np.float32)           # 温位（K）
+            for key, var in (("qv", "QVAPOR"), ("qc", "QCLOUD"), ("qr", "QRAIN")):
+                f[key] = np.asarray(ds[var][k], dtype=np.float32)
         return f
+
+    def get(self, k, name):
+        """k 番目の出力の、質量点に直した3次元の場 name。最近の数個だけ保持"""
+        g = GROUPS[name]
+        if (k, g) not in self._cache:
+            if len(self._cache) >= 8:
+                self._cache.pop(next(iter(self._cache)))
+            self._cache[(k, g)] = self._load(k, g)
+        return self._cache[(k, g)][name]
 
     def inside(self, x, y):
         fx, fy = (x - self.x00) / self.dx, (y - self.y00) / self.dx
@@ -83,15 +98,16 @@ class Dom:
 
     def sample(self, k, x, y, z, names):
         """フレーム k で、(x, y, z) の値を補間する（水平は双一次、鉛直は各列の高度で線形）"""
-        f = self.frame(k)
         fx, fy = (x - self.x00) / self.dx, (y - self.y00) / self.dx
         i0, j0 = int(np.floor(fx)), int(np.floor(fy))
         wx, wy = fx - i0, fy - j0
+        Z = self.get(k, "z")
+        arr = {n: self.get(k, n) for n in names}
         out = {n: 0.0 for n in names}
         for dj, di, wt in ((0, 0, (1 - wx) * (1 - wy)), (0, 1, wx * (1 - wy)), (1, 0, (1 - wx) * wy), (1, 1, wx * wy)):
-            zc = f["z"][:, j0 + dj, i0 + di]
+            zc = Z[:, j0 + dj, i0 + di]
             for n in names:
-                out[n] += wt * np.interp(z, zc, f[n][:, j0 + dj, i0 + di])
+                out[n] += wt * np.interp(z, zc, arr[n][:, j0 + dj, i0 + di])
         return out
 
     def terrain(self, x, y):
@@ -105,16 +121,22 @@ class Dom:
 class Field:
     """複数領域をまとめて、(x, y, z, t) の風などを返す。tは基準時刻からの秒"""
 
-    def __init__(self, run_dir):
-        run_dir = Path(run_dir)
-        paths = sorted(run_dir.glob("wrfout_d0*"))
-        if not paths:
-            raise FileNotFoundError(f"{run_dir} に wrfout_d0* がありません")
-        doms = [Dom(p.name[-3:], p) for p in paths]
+    def __init__(self, source):
+        """source: wrfout_d0* を含むディレクトリ、または [(領域名, ファイル), ...]"""
+        if isinstance(source, (str, Path)):
+            run_dir = Path(source)
+            pairs = [("d" + p.name[-2:], p) for p in sorted(run_dir.glob("wrfout_d0*"))]
+            if not pairs:
+                raise FileNotFoundError(f"{run_dir} に wrfout_d0* がありません")
+        else:
+            pairs = list(source)
+        doms = [Dom(n, p) for n, p in pairs]
         self.doms = sorted(doms, key=lambda d: d.dx)             # 細かい順
         self.t0 = min(d.times[0] for d in doms)                 # 基準時刻（最も早いフレーム＝親の初期時刻）
+        self.t_end = max(d.times[-1] for d in doms)
         self.proj = doms[0].fwd
         self.inv = doms[0].inv
+        self._ts = {d.name: [self.secs(a) for a in d.times] for d in doms}
 
     def secs(self, dt):
         return (dt - self.t0).total_seconds()
@@ -122,7 +144,7 @@ class Field:
     def pick(self, x, y, t):
         """時刻 t に、点 (x, y) を含み時間も覆う、最も細かい領域と、前後のフレームを返す"""
         for d in self.doms:
-            ts = [self.secs(a) for a in d.times]
+            ts = self._ts[d.name]
             if ts[0] <= t <= ts[-1] and d.inside(x, y):
                 k = int(np.searchsorted(ts, t, side="right") - 1)
                 k = min(k, len(ts) - 2)
@@ -151,41 +173,55 @@ def _step(F, x, y, z, t, dt):
             z + dt / 6 * (k1[2] + 2 * k2[2] + 2 * k3[2] + k4[2]))
 
 
-def trace(F, end, lat, lon, z, hours, dt=60.0, save=300.0):
-    """終点 (end 時刻, lat, lon, z[m]) から、hours 時間さかのぼる。戻り値は記録のリスト（新しい→古い順）"""
-    x, y = F.inv.transform(lon, lat)
-    t = F.secs(end)
-    t_stop = t - hours * 3600.0
-    rec, next_save = [], t
-    reason = "指定時間まで"
-    while True:
-        try:
-            s, d = F.sample(x, y, z, t, ("p", "th", "qv", "qc", "qr"))
-        except Out:
-            reason = "領域の外に出たため打ち切り"
-            break
+def trace_many(F, end, starts, hours, dt=60.0, save=300.0, progress=None):
+    """終点 (end 時刻) から hours 時間さかのぼる。starts は [(lat, lon, z[m]), ...]。
+    全部の空気塊を同じ時刻で一緒に進める。戻り値は [(記録のリスト（新しい→古い順）, 打ち切りの理由), ...]"""
+    t_end = F.secs(end)
+    t_stop = t_end - hours * 3600.0
+    ps = []
+    for lat, lon, z in starts:
+        x, y = F.inv.transform(lon, lat)
+        ps.append(dict(x=x, y=y, z=float(z), alive=True, rec=[], reason="指定時間まで"))
+    t, next_save = t_end, t_end
+    while any(p["alive"] for p in ps):
+        for p in ps:
+            if not p["alive"]:
+                continue
+            try:
+                s, d = F.sample(p["x"], p["y"], p["z"], t, ("p", "th", "qv", "qc", "qr")) if t <= next_save + 1e-6 else (None, None)
+                if s is None:
+                    F.pick(p["x"], p["y"], t)            # 範囲の確認だけ
+            except Out:
+                p["alive"], p["reason"] = False, "領域の外に出たため打ち切り"
+                continue
+            if s is not None:
+                lo, la = F.proj.transform(p["x"], p["y"])
+                p["rec"].append(dict(t=F.t0.timestamp() + t, hours_before=(t_end - t) / 3600.0, lat=float(la), lon=float(lo), z=float(p["z"]),
+                                     p=float(s["p"]) / 100.0, theta=float(s["th"]), qv=float(s["qv"]) * 1000, qc=float(s["qc"]) * 1000,
+                                     qr=float(s["qr"]) * 1000, dom=d.name))
         if t <= next_save + 1e-6:
-            lo, la = F.proj.transform(x, y)
-            rec.append(dict(t=F.t0.timestamp() + t, hours_before=(F.secs(end) - t) / 3600.0, lat=float(la), lon=float(lo), z=float(z),
-                            p=float(s["p"]) / 100.0, theta=float(s["th"]), qv=float(s["qv"]) * 1000, qc=float(s["qc"]) * 1000,
-                            qr=float(s["qr"]) * 1000, dom=d.name))
             next_save = t - save
         if t <= t_stop + 1e-6:
             break
         step = max(-dt, t_stop - t)               # 負の向きへ。最後は指定時間にぴったり合わせる
-        try:
-            x, y, z = _step(F, x, y, z, t, step)
-        except Out:
-            reason = "領域の外に出たため打ち切り"
-            break
+        for p in ps:
+            if not p["alive"]:
+                continue
+            try:
+                p["x"], p["y"], p["z"] = _step(F, p["x"], p["y"], p["z"], t, step)
+                dd, _, _ = F.pick(p["x"], p["y"], t + step)
+                p["z"] = max(p["z"], dd.terrain(p["x"], p["y"]) + 10.0)       # 地面より下へは入らない
+            except Out:
+                p["alive"], p["reason"] = False, "領域の外に出たため打ち切り"
         t += step
-        try:                                       # 地面より下へは入らない
-            dd, _, _ = F.pick(x, y, t)
-            z = max(z, dd.terrain(x, y) + 10.0)
-        except Out:
-            reason = "領域の外に出たため打ち切り"
-            break
-    return rec, reason
+        if progress:
+            progress((t_end - t) / max(1.0, t_end - t_stop))
+    return [(p["rec"], p["reason"]) for p in ps]
+
+
+def trace(F, end, lat, lon, z, hours, dt=60.0, save=300.0):
+    """1つの空気塊（互換用）"""
+    return trace_many(F, end, [(lat, lon, z)], hours, dt, save)[0]
 
 
 def plot(F, trajs, out, title):
@@ -211,7 +247,7 @@ def plot(F, trajs, out, title):
         e = d.ds
         la_, lo_ = np.asarray(e["XLAT"][0]), np.asarray(e["XLONG"][0])
         edge = np.concatenate([np.c_[lo_[0, :], la_[0, :]], np.c_[lo_[:, -1], la_[:, -1]], np.c_[lo_[-1, ::-1], la_[-1, ::-1]], np.c_[lo_[::-1, 0], la_[::-1, 0]]])
-        ax.plot(edge[:, 0], edge[:, 1], color=colors.get("d" + d.name[-2:], "gray"), linewidth=0.8, linestyle="--")
+        ax.plot(edge[:, 0], edge[:, 1], color=colors.get(d.name, "gray"), linewidth=0.8, linestyle="--")
     cmap = plt.get_cmap("viridis_r")
     maxh = max(r["hours_before"] for r in allp) or 1
     for n, tr in enumerate(trajs):
@@ -231,11 +267,11 @@ def plot(F, trajs, out, title):
             rec = tr["rec"]
             h = [-r["hours_before"] for r in rec]
             v = [r["qc"] + r["qr"] for r in rec] if key == "wat" else [r[key] for r in rec]
-            a.plot(h, v, label=f"{tr['z0']:.0f}m")
+            a.plot(h, v, label=tr.get("label") or f"{tr['z0']:.0f}m")
         a.set_ylabel(lab)
         a.grid(alpha=0.3)
         if n == 0:
-            a.legend(title="終点の高度", fontsize=8)
+            a.legend(title="終点", fontsize=8)
         if n == 2:
             a.set_xlabel("終点からの時間 [h]")
     fig.savefig(out, dpi=110)
@@ -256,9 +292,10 @@ def main():
     a = ap.parse_args()
     F = Field(a.run_dir)
     end = datetime.strptime(a.end, "%Y%m%d%H")
+    zs = [float(s) for s in a.z.split(",")]
+    res = trace_many(F, end, [(a.lat, a.lon, z0) for z0 in zs], a.hours, dt=a.dt)
     trajs = []
-    for z0 in [float(s) for s in a.z.split(",")]:
-        rec, reason = trace(F, end, a.lat, a.lon, z0, a.hours, dt=a.dt)
+    for z0, (rec, reason) in zip(zs, res):
         print(f"z0={z0:.0f}m: {len(rec)}点、{rec[-1]['hours_before']:.1f}時間前まで（{reason}）、"
               f"始点 {rec[-1]['lat']:.2f}N {rec[-1]['lon']:.2f}E 高度{rec[-1]['z']:.0f}m 領域{rec[-1]['dom']}")
         trajs.append(dict(z0=z0, reason=reason, rec=rec))
