@@ -75,8 +75,24 @@ def build(inits, maps=("pale",), gallery=True):
                 continue
             quantize(src, SITE / "data" / "gallery" / f"{it['key']}.png")
             items.append({"file": f"data/gallery/{it['key']}.png", "caption": it["caption"], "note": it.get("note", "")})
+    if gallery:                                                           # 流跡線・立体動画（ローカルで「公開に載せる」を選んだ動画・図）
+        import media
+        for it in media.site_items():
+            gd = SITE / "data" / "gallery"
+            gd.mkdir(parents=True, exist_ok=True)
+            if it["type"] == "video":
+                shutil.copy(it["src"], gd / f"{it['name']}.mp4")                  # 動画は再エンコードせず、そのまま
+                d = {"type": "video", "file": f"data/gallery/{it['name']}.mp4", "caption": it["caption"], "note": it["note"]}
+                if it["poster"]:
+                    quantize(it["poster"], gd / f"{it['name']}_poster.png")
+                    d["poster"] = f"data/gallery/{it['name']}_poster.png"
+            else:
+                quantize(it["src"], gd / f"{it['name']}.png")
+                d = {"type": "image", "file": f"data/gallery/{it['name']}.png", "caption": it["caption"], "note": it["note"]}
+            items.append(d)
+            print(f"  ギャラリー: {it['name']}（{it['type']}）")
     (SITE / "data" / "gallery.json").write_text(json.dumps(items, ensure_ascii=False))
-    print(f"ギャラリー: {len(items)}枚")
+    print(f"ギャラリー: {len(items)}件")
     size = sum(f.stat().st_size for f in SITE.rglob("*") if f.is_file()) / 1e6
     print(f"サイト生成: {len(inits)}初期時刻・PNG {n}枚・{size:.0f}MB → {SITE}")
     return size

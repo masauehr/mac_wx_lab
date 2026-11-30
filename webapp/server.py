@@ -71,7 +71,8 @@ def publish_info():
         # 感度実験は広域の図を載せない分、小さくなる（概算: 実験モデルの広域を除く）
         runs.append({"init": init, "mb": round(size / 1e6), "terrain": has_terrain, "experiments": exps})
     pub = [x for x in customchart.load_published() if (HERE / "custom_out" / f"{x['key']}.png").exists()]
-    return {"runs": runs, "gallery": len(pub), "limit_mb": 900}
+    import media
+    return {"runs": runs, "gallery": len(pub) + len(media.site_items()), "limit_mb": 900}
 
 
 def publish_start(inits):
@@ -193,8 +194,9 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, publish_status())
         if path == "/api/gallery":
             import customchart
+            import media
             return self._send(200, [{"file": f"/custom_out/{x['key']}.png", "caption": x["caption"], "note": x.get("note", "")}
-                                    for x in customchart.load_published() if (HERE / "custom_out" / f"{x['key']}.png").exists()])
+                                    for x in customchart.load_published() if (HERE / "custom_out" / f"{x['key']}.png").exists()] + media.local_items())
         if path == "/api/wrf_options":
             return self._send(200, wrf_options())
         if path == "/api/custom_options":
@@ -291,6 +293,13 @@ class H(BaseHTTPRequestHandler):
                     return self._send(400, {"error": str(e)})
                 except Exception as e:  # noqa: BLE001
                     return self._send(500, {"error": f"座標の変換に失敗しました: {type(e).__name__}: {e}"})
+            if path == "/api/media_publish":
+                import media
+                try:
+                    media.set_published(str(body.get("name", "")), bool(body.get("on")))
+                    return self._send(200, {"ok": True, "published": bool(body.get("on")), "count": len(media.load())})
+                except ValueError as e:
+                    return self._send(400, {"error": str(e)})
             if path == "/api/traj":
                 import trajapi
                 try:

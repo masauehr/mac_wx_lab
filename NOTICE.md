@@ -12,6 +12,7 @@
 | WRF v4.7.1・WPS v4.7.0（NCAR/UCAR） | 物理モデルの実行 | パブリックドメイン（WRF の LICENSE.txt） | UCAR は注意書き（LICENSE.txt）を付けるよう要請。WRF は UCAR の登録商標 |
 | 国土地理院タイル（淡色地図 pale・色別標高図 relief・陰影起伏図 hillshademap・標準地図 std） | **ローカル版の背景地図**（天気図・任意作図）。タイルは `data/tiles/` にキャッシュ（リポジトリには含めない） | 国土地理院コンテンツ利用規約（令和7年11月20日改正。公共データ利用規約 PDL1.0 が適用）。淡色地図・標準地図は基本測量成果 | **出典の記載と、加工した旨の記載が必要**。例: 「出典：国土地理院ウェブサイト」「地理院タイルを加工して作成」。低ズームの淡色地図・標準地図は VMAP0・海上保安庁等の併記、色別標高図は海域部の海上保安庁海洋情報部の記載。「地理院地図」「地理院タイル」は国土地理院の登録商標 |
 | WPS_GEOG（地形・土地利用などの静的データ） | WRFの前処理 | NCAR のダウンロードページに**利用条件の記載なし**。元データは MODIS・GMTED2010 など | データ自体は再配布しない（図のみ公開）。出典として NCAR WPS_GEOG・MODIS・USGS/GMTED2010 を表記 |
+| Natural Earth（海岸線データ。cartopy 経由） | 流跡線の図・動画の海岸線 | パブリックドメイン | 出典の表記は不要（任意）。<https://www.naturalearthdata.com/> |
 | anemoi-inference・anemoi-models | AIFS の実行 | Apache-2.0（ECMWF 他） | — |
 | conda-forge の gfortran・netCDF・MPICH 等 | WRFのビルド | 各パッケージのライセンス（主に GPL・BSD系）。再配布はしていない | — |
 

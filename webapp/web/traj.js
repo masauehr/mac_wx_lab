@@ -101,7 +101,7 @@ async function calc(png) {
     r.trajs.forEach((t, i) => { t.ci = i; });
     st.result = r; draw(r); syncSlider(); drawRain();
     say(`完了（${r.elapsed}秒）`);
-    if (r.png) { $("pngLink").hidden = false; $("pngLink").href = r.png; window.open(r.png, "_blank"); }
+    if (r.png) { $("pngLink").hidden = false; $("pngLink").href = r.png; window.open(r.png, "_blank"); st.pngName = r.png.split("/").pop().replace(/\.png$/, ""); st.pngPub = false; pngPubBtn(); }
     $("btnPng").disabled = $("btnJson").disabled = $("btnOv").disabled = false;
   } catch (e) { say(e.message, "err"); }
   $("btnRun").disabled = false; $("btnPng").disabled = !st.result;
@@ -291,7 +291,7 @@ function clearResult() {
   st.result = null; $("results").hidden = true;
   if (resLayer) { resLayer.clearLayers(); markLayer.clearLayers(); labelLayer.clearLayers(); }
   $("btnPng").disabled = $("btnJson").disabled = $("btnOv").disabled = true;
-  $("pngLink").hidden = $("ovLink").hidden = true;
+  $("pngLink").hidden = $("ovLink").hidden = $("pngPub").hidden = true;
   $("vidBox").hidden = true; $("vid").pause();
 }
 function removePoint(i) {                                              // 始点を1つ消す。その始点の軌跡も、結果から消す（ほかの軌跡は残す）
@@ -312,6 +312,21 @@ $("btnJson").onclick = () => {
   a.href = URL.createObjectURL(new Blob([JSON.stringify(st.result, null, 1)], { type: "application/json" }));
   a.download = "trajectory.json"; a.click(); URL.revokeObjectURL(a.href);
 };
+// ---------- 公開サイトのギャラリーに載せる（動画・図。載るのは、通常版の「公開サイトへ反映」を押したとき） ----------
+function pngPubBtn() { const b = $("pngPub"); b.hidden = !st.pngName; b.textContent = st.pngPub ? "公開から外す（図）" : "この図を公開サイトに載せる"; }
+async function togglePub(name, cur) { return (await api("/api/media_publish", { name, on: !cur })).published; }
+$("pngPub").onclick = async () => {
+  try { st.pngPub = await togglePub(st.pngName, st.pngPub); pngPubBtn(); say(st.pngPub ? "図を公開リストに入れました。通常版の「公開サイトへ反映」を押すと、公開サイトのギャラリーに載ります。" : "図を公開リストから外しました。"); }
+  catch (e) { say(e.message, "err"); }
+};
+$("vidPub").onclick = async () => {
+  try {
+    st.vidPub = await togglePub(st.vidName, st.vidPub);
+    $("vidPub").textContent = st.vidPub ? "公開から外す" : "公開サイトに載せる";
+    $("vidPubMsg").textContent = st.vidPub ? "公開リストに入れました。通常版の「公開サイトへ反映」を押すと、ギャラリーに載ります。" : "公開リストから外しました。";
+  } catch (e) { $("vidPubMsg").textContent = e.message; }
+};
+
 // ---------- 動画（mp4）を作る（別プロセス。立体動画と同じ仕組みで、進み具合を /api/vol_status で見る） ----------
 let vidTimer = null;
 async function makeVideo() {
@@ -337,6 +352,7 @@ function drawVid(j) {
   else if (j.state === "done" && j.meta && j.meta.kind === "traj") {
     $("vidBox").hidden = false; $("vid").src = j.url; $("vid").play().catch(() => {});
     $("vidDl").href = j.url; $("vidDl").download = j.meta.name;
+    st.vidName = j.meta.name.replace(/\.mp4$/, ""); st.vidPub = false; $("vidPub").textContent = "公開サイトに載せる"; $("vidPubMsg").textContent = "";
     say("動画ができました（" + j.took + "秒）。下のプレーヤーで再生できます。");
   }
   return j;

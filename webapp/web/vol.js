@@ -65,8 +65,19 @@ function poll() {
   }, 1000);
 }
 
+function pubBtn() {                                                       // 「公開サイトに載せる」ボタンの表示
+  const b = $("vPub");
+  b.hidden = !st.curName; b.textContent = st.curPub ? "公開から外す" : "公開サイトに載せる";
+}
+$("vPub").onclick = async () => {
+  try {
+    await api("/api/media_publish", { name: st.curName, on: !st.curPub });
+    st.curPub = !st.curPub; pubBtn(); loadList();
+    $("vPubMsg").textContent = st.curPub ? "公開リストに入れました。通常版の「公開サイトへ反映」を押すと、公開サイトのギャラリーに載ります。" : "公開リストから外しました。次の「公開サイトへ反映」で消えます。";
+  } catch (e) { $("vPubMsg").textContent = e.message; }
+};
 function show(meta, url) {
-  st.current = url;
+  st.current = url; st.curName = meta.name.replace(/\.mp4$/, ""); st.curPub = !!meta.published; $("vPubMsg").textContent = ""; pubBtn();
   $("vtitle").textContent = meta.label;
   $("video").src = url; $("video").play().catch(() => {});
   $("vdl").href = url; $("vdl").hidden = false; $("vdl").download = meta.name;
@@ -83,7 +94,7 @@ async function loadList() {
   if (!items.length) { box.textContent = "まだありません"; return; }
   for (const m of items) {
     const f = document.createElement("figure"); f.dataset.url = m.url; f.className = m.url === st.current ? "on" : "";
-    f.innerHTML = `<img loading="lazy" src="${m.preview}" alt=""><figcaption>${m.label}</figcaption>`;
+    f.innerHTML = `<img loading="lazy" src="${m.preview}" alt=""><figcaption>${m.published ? "【公開】 " : ""}${m.label}</figcaption>`;
     f.onclick = () => show(m, m.url);
     box.appendChild(f);
   }

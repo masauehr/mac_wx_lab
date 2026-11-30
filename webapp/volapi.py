@@ -292,6 +292,8 @@ def cancel():
 
 
 def listing():
+    import media
+    pub = media.names()
     items = []
     for jf in sorted(OUT.glob("vol_*.json"), reverse=True)[:40]:
         try:
@@ -301,5 +303,6 @@ def listing():
         if (OUT / m["name"]).exists():
             m["url"] = f"/custom_out/{m['name']}"
             m["preview"] = f"/custom_out/{m['name'][:-4]}_preview.png"
+            m["published"] = m["name"][:-4] in pub
             items.append(m)
     return items

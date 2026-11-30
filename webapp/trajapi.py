@@ -128,6 +128,9 @@ def compute(body):
             out.parent.mkdir(exist_ok=True)
             T.plot(F, [t for t in trajs if t["rec"]], out, f"後方流跡線  {srcs[key]['label']}  終点 {end:%Y-%m-%d %H}UTC（{hours:g}時間さかのぼる）")
             url = f"/custom_out/{out.name}"
+            out.with_suffix(".json").write_text(json.dumps(dict(
+                kind="trajpng", label=f"後方流跡線　{srcs[key]['label']}（{srcs[key]['init']}）終点 {end:%Y-%m-%d %H}UTC・{hours:g}時間さかのぼる・{sum(1 for t in trajs if t['rec'])}本",
+                created=time.strftime("%Y-%m-%d %H:%M:%S")), ensure_ascii=False))
     return dict(trajs=trajs, png=url, elapsed=round(time.time() - t0, 1), end=_iso(end), hours=hours)
 
 
