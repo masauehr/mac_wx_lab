@@ -127,6 +127,22 @@ def start_traj(body):
             labels = -1
         if labels not in (0, 1, 2):
             raise ValueError("高度ラベルは 0（なし）・1（間引く）・2（全部）にしてください")
+        ex = body.get("extent") or {"mode": "traj"}
+        mode = ex.get("mode") if isinstance(ex, dict) else None
+        if mode == "traj":
+            extent = {"mode": "traj"}
+        elif mode == "domain":
+            if ex.get("name") not in [d["name"] for d in run["domains"]]:
+                raise ValueError("表示範囲の領域がありません")
+            extent = {"mode": "domain", "name": ex["name"]}
+        elif mode == "bounds":
+            west, east = _flt(ex.get("west"), -180, 360, "西端"), _flt(ex.get("east"), -180, 360, "東端")
+            south, north = _flt(ex.get("south"), -90, 90, "南端"), _flt(ex.get("north"), -90, 90, "北端")
+            if not (east - west >= 0.3 and north - south >= 0.3 and east - west <= 60 and north - south <= 60):
+                raise ValueError("表示範囲は、東西・南北とも 0.3〜60 度にしてください")
+            extent = {"mode": "bounds", "west": west, "east": east, "south": south, "north": north}
+        else:
+            raise ValueError("表示範囲の指定が正しくありません")
         n_frames = int(round(hours * 60 / step_min)) + 1 + int(fps * 1.5)
         if n_frames > 500:
             raise ValueError(f"コマ数が多すぎます（{n_frames}コマ。500コマまで）。さかのぼる時間を短くするか、コマの間隔を広げてください")
@@ -136,7 +152,7 @@ def start_traj(body):
         tmp = OUT / f".vol_tmp_{stamp}"
         prm = OUT / f".trajvid_{stamp}.json"
         prm.write_text(json.dumps(dict(key=run["key"], end=_iso_min(end), points=[list(p) for p in pts], zs=zs, hours=hours, dt=dt,
-                                       window=win, step_min=step_min, fps=fps, size=size, labels=labels)))
+                                       window=win, step_min=step_min, fps=fps, size=size, labels=labels, extent=extent)))
         cmd = ["nice", "-n", "10", sys.executable, str(HERE / "trajvideo.py"), str(prm), str(out), str(tmp)]
         meta = dict(name=out.name, kind="traj",
                     label=f"流跡線　{run['label']}（{run['init']}）終点 {_iso_min(end).replace('T', ' ')}UTC・{hours:g}時間さかのぼる・{len(pts) * len(zs)}本",

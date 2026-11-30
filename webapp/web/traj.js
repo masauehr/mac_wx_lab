@@ -65,7 +65,12 @@ function addPoint(lat, lon) {
 function fillRun() {
   const sel = $("run");
   sel.innerHTML = st.opts.runs.map((r) => `<option value="${r.key}">${fmtInit(r.init)}　${r.label}</option>`).join("");
-  fillEnd(); drawDomains();
+  fillEnd(); drawDomains(); fillVidExt();
+}
+function fillVidExt() {                                                   // 動画の表示範囲の選択肢（軌跡に合わせる／いまの地図の表示範囲／各計算領域の全体）
+  const sel = $("vidExt");
+  sel.innerHTML = '<option value="traj">範囲: 軌跡に合わせる</option><option value="map">範囲: いまの地図の表示範囲</option>' +
+    run().domains.slice().reverse().map((d) => '<option value="dom:' + d.name + '">範囲: ' + d.name + ' 全体（' + d.dx / 1000 + 'km）</option>').join("");
 }
 function fillEnd() {
   const r = run(), sel = $("end");
@@ -313,6 +318,10 @@ async function makeVideo() {
   let b;
   try { b = body(false); } catch (e) { say(e.message, "err"); return; }
   b.window = +$("rain").value; b.step_min = +$("vidStep").value; b.labels = +$("alt").value;
+  const ev = $("vidExt").value;
+  if (ev === "map" && map) { const bd = map.getBounds(); b.extent = { mode: "bounds", west: bd.getWest(), east: bd.getEast(), south: bd.getSouth(), north: bd.getNorth() }; }
+  else if (ev.startsWith("dom:")) b.extent = { mode: "domain", name: ev.slice(4) };
+  else b.extent = { mode: "traj" };
   try { drawVid(await api("/api/traj_video", b)); pollVid(); } catch (e) { say(e.message, "err"); }
 }
 function drawVid(j) {

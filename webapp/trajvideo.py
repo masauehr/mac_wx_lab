@@ -8,7 +8,8 @@
 使い方: python webapp/trajvideo.py <指定JSON> <出力mp4> [一時ディレクトリ]
   指定JSON: {"key":"2026112606/ok0327","end":"2026-11-26T18:00","points":[[26.3,127.8]],"zs":[500,1500],"hours":12,
              "window":1(降水の積算時間。0なら降水なし),"step_min":10,"fps":12,"size":"1280x720",
-             "labels":1(高度ラベル。0=なし 1=重なるものを間引いて表示 2=1時間ごとに全部)}
+             "labels":1(高度ラベル。0=なし 1=重なるものを間引いて表示 2=1時間ごとに全部),
+             "extent":{"mode":"traj"(軌跡に合わせる。既定) | "domain","name":"d01"(その領域の全体) | "bounds","west":..,"east":..,"south":..,"north":..}}
 画面（traj.html の「動画を作る」）からは、volapi.start_traj が、この指定JSONを書いてから起動する。
 降水は1時間ごとの出力のため、間は前後の時刻の降水量を線形に混ぜている（本当の動きではない）。
 """
@@ -115,8 +116,17 @@ def main():
     lo_all = np.concatenate([tr["arr"]["lon"] for tr in trajs])
     pad = max(0.5, 0.12 * max(np.ptp(la_all), np.ptp(lo_all)))
     ext = [lo_all.min() - pad, lo_all.max() + pad, la_all.min() - pad, la_all.max() + pad]
-    # 降水の格子（約2km）
-    step = 0.02
+    ex = prm.get("extent") or {"mode": "traj"}
+    if ex.get("mode") == "bounds":                            # 指定した範囲（画面の「地図の表示範囲」など）
+        ext = [float(ex["west"]), float(ex["east"]), float(ex["south"]), float(ex["north"])]
+    elif ex.get("mode") == "domain":                          # 計算領域の全体（降水域の全体像を見るとき）
+        dm = next((d for d in F.doms if d.name == ex.get("name")), None)
+        if dm is None:
+            raise SystemExit("その領域がありません: %s" % ex.get("name"))
+        la_d, lo_d = np.asarray(dm.ds["XLAT"][0]), np.asarray(dm.ds["XLONG"][0])
+        ext = [float(lo_d.min()) - 0.1, float(lo_d.max()) + 0.1, float(la_d.min()) - 0.1, float(la_d.max()) + 0.1]
+    # 降水の格子（約2km。範囲が広いときは、格子数が増えすぎないよう粗くする）
+    step = max(0.02, max(ext[1] - ext[0], ext[3] - ext[2]) / 700.0)
     glon, glat = np.meshgrid(np.arange(ext[0], ext[1], step), np.arange(ext[2], ext[3], step))
     lv = [v * trajapi.RAIN_SCALE.get(win, 1.0) for v in trajapi.RAIN_LEVELS]
     cmap = mcolors.ListedColormap(trajapi.RAIN_COLORS + ["#7a0050"])
