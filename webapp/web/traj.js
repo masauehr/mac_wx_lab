@@ -6,6 +6,7 @@ const COLORS = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b"
   "#0b3d91", "#b35c00", "#116611", "#8b0000", "#4b2a7b", "#5a3a2a", "#a02d77", "#444444"];
 const DOM_COLORS = { d01: "#1a4fd0", d02: "#d05a1a", d03: "#1a9a4a" };
 const st = { opts: null, pts: [], result: null };
+const tcol = (t, i) => COLORS[(t.ci != null ? t.ci : i) % COLORS.length];       // 軌跡の色（計算したときの番号で固定。一部を消しても他の色が変わらない）
 let map = null, domLayer = null, ptLayer = null, resLayer = null, rainLayer = null, markLayer = null, rainSeq = 0, rainTimer = null;
 
 const api = async (path, body) => {
@@ -48,7 +49,7 @@ function drawPoints() {
     const s = document.createElement("span");
     s.textContent = `${i + 1}: ${p[0].toFixed(2)}N ${p[1].toFixed(2)}E`;
     const b = document.createElement("button"); b.textContent = "×"; b.title = "削除";
-    b.onclick = () => { st.pts.splice(i, 1); drawPoints(); };
+    b.onclick = () => removePoint(i);
     s.appendChild(b); box.appendChild(s);
   });
 }
@@ -91,6 +92,7 @@ async function calc(png) {
   say(`計算中…（${st.pts.length * b.zs.length}本。数秒〜数十秒かかります）`, "run");
   try {
     const r = await api("/api/traj", b);
+    r.trajs.forEach((t, i) => { t.ci = i; });
     st.result = r; draw(r); syncSlider(); drawRain();
     say(`完了（${r.elapsed}秒）`);
     if (r.png) { $("pngLink").hidden = false; $("pngLink").href = r.png; window.open(r.png, "_blank"); }
@@ -99,7 +101,7 @@ async function calc(png) {
   $("btnRun").disabled = false; $("btnPng").disabled = !st.result;
 }
 
-function draw(r) {
+function draw(r, fit = true) {
   $("results").hidden = false;
   const ok = r.trajs.filter((t) => t.rec.length);
   if (map) {
@@ -107,7 +109,7 @@ function draw(r) {
     const all = [];
     r.trajs.forEach((t, i) => {
       if (!t.rec.length) return;
-      const c = COLORS[i % COLORS.length], ll = t.rec.map((p) => [p.lat, p.lon]);
+      const c = tcol(t, i), ll = t.rec.map((p) => [p.lat, p.lon]);
       all.push(...ll);
       L.polyline(ll, { color: c, weight: 3, opacity: 0.85 }).addTo(resLayer);
       t.rec.filter((p) => Math.abs(p.hours_before - Math.round(p.hours_before)) < 1e-6).forEach((p) => {       // 1時間ごとの印
@@ -116,13 +118,13 @@ function draw(r) {
       });
       L.circleMarker(ll[0], { radius: 6, color: "#000", fillColor: c, fillOpacity: 1, weight: 2 }).bindTooltip(`終点 ${t.label}`).addTo(resLayer);
     });
-    if (all.length) map.fitBounds(L.latLngBounds(all), { padding: [30, 30] });
+    if (all.length && fit) map.fitBounds(L.latLngBounds(all), { padding: [30, 30] });
   }
   chart("cz", "高度 [m]", ok, (p) => p.z);
   chart("cth", "温位 [K]", ok, (p) => p.theta);
   chart("cq", "雲水＋雨水 [g/kg]", ok, (p) => p.qc + p.qr);
   const rows = r.trajs.map((t, i) => {
-    const sw = `<span class="sw" style="background:${COLORS[i % COLORS.length]}"></span>`;
+    const sw = `<span class="sw" style="background:${tcol(t, i)}"></span>`;
     if (!t.rec.length) return `<tr><td>${sw}${t.label}</td><td colspan="5">${t.reason}</td></tr>`;
     const o = t.rec[t.rec.length - 1];
     return `<tr><td>${sw}${t.label}</td><td>${o.hours_before.toFixed(1)}h前</td><td>${o.lat.toFixed(2)}N ${o.lon.toFixed(2)}E</td><td>${o.z.toFixed(0)}</td><td>${o.dom}</td><td style="text-align:left">${t.reason}</td></tr>`;
@@ -149,7 +151,7 @@ function chart(id, ylabel, trajs, f) {
   g.textAlign = "right"; g.fillText("終点からの時間 [h]", W - R0 - 4, T0 + 12);
   st.result.trajs.forEach((t, i) => {
     if (!t.rec.length) return;
-    g.strokeStyle = COLORS[i % COLORS.length]; g.lineWidth = 1.8; g.beginPath();
+    g.strokeStyle = tcol(t, i); g.lineWidth = 1.8; g.beginPath();
     t.rec.forEach((p, k) => { const x = X(-p.hours_before), y = Y(f(p)); k ? g.lineTo(x, y) : g.moveTo(x, y); });
     g.stroke();
   });
@@ -195,7 +197,7 @@ function drawMarkers() {                                                 // ス�
     if (!t.rec.length) return;
     const p = t.rec.reduce((a, b) => (Math.abs(b.hours_before - hb) < Math.abs(a.hours_before - hb) ? b : a));
     if (Math.abs(p.hours_before - hb) > 0.1) return;                    // 軌跡がそこまで届いていない（打ち切り）
-    L.circleMarker([p.lat, p.lon], { radius: 8, color: "#000", fillColor: COLORS[i % COLORS.length], fillOpacity: 1, weight: 2 })
+    L.circleMarker([p.lat, p.lon], { radius: 8, color: "#000", fillColor: tcol(t, i), fillOpacity: 1, weight: 2 })
       .bindTooltip(`${t.label}　${hb.toFixed(0)}時間前　高度 ${p.z.toFixed(0)}m　${p.p.toFixed(0)}hPa　(${p.dom})`).addTo(markLayer);
   });
 }
@@ -246,7 +248,24 @@ $("rainOp").oninput = () => rainLayer && rainLayer.eachLayer((l) => l.setOpacity
 
 $("run").onchange = () => { st.result = null; $("results").hidden = true; if (resLayer) { resLayer.clearLayers(); markLayer.clearLayers(); } $("btnPng").disabled = $("btnJson").disabled = $("btnOv").disabled = true; fillEnd(); drawDomains(); drawRain(); };
 $("btnAdd").onclick = () => { const la = parseFloat($("lat").value), lo = parseFloat($("lon").value); if (isNaN(la) || isNaN(lo)) { say("緯度・経度を入れてください", "err"); return; } addPoint(la, lo); };
-$("btnClear").onclick = () => { st.pts = []; drawPoints(); };
+// 結果（地図の軌跡・グラフ・表・● の印・図/JSON/通常版への重ね表示/動画のプレーヤー）を消す。始点の一覧とは別
+function clearResult() {
+  st.result = null; $("results").hidden = true;
+  if (resLayer) { resLayer.clearLayers(); markLayer.clearLayers(); }
+  $("btnPng").disabled = $("btnJson").disabled = $("btnOv").disabled = true;
+  $("pngLink").hidden = $("ovLink").hidden = true;
+  $("vidBox").hidden = true; $("vid").pause();
+}
+function removePoint(i) {                                              // 始点を1つ消す。その始点の軌跡も、結果から消す（ほかの軌跡は残す）
+  const p = st.pts[i];
+  st.pts.splice(i, 1);
+  if (st.result) {
+    st.result.trajs = st.result.trajs.filter((t) => !(Math.abs(t.lat0 - p[0]) < 1e-6 && Math.abs(t.lon0 - p[1]) < 1e-6));
+    if (st.result.trajs.length) { draw(st.result, false); drawMarkers(); } else clearResult();
+  }
+  drawPoints();
+}
+$("btnClear").onclick = () => { st.pts = []; clearResult(); drawPoints(); drawRain(); say(""); };
 $("btnRun").onclick = () => calc(false);
 $("btnPng").onclick = () => calc(true);
 $("btnJson").onclick = () => {
@@ -295,7 +314,7 @@ $("btnOv").onclick = () => {
   if (!st.result) return;
   const r = st.result, ru = run();
   const trajs = r.trajs.map((t, i) => ({ t, i })).filter((o) => o.t.rec.length).map((o) => ({
-    label: o.t.label, color: COLORS[o.i % COLORS.length],
+    label: o.t.label, color: tcol(o.t, o.i),
     pts: o.t.rec.map((p) => [+p.lat.toFixed(3), +p.lon.toFixed(3), +p.hours_before.toFixed(3), Math.round(p.z), p.dom]) }));
   try {
     localStorage.setItem("trajOverlay", JSON.stringify({ id: Date.now(), key: ru.key, label: ru.label + "（" + fmtInit(ru.init) + "）", end: r.end, hours: r.hours, trajs }));

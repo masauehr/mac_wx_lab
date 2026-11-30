@@ -164,7 +164,8 @@ def _watch(proc, out):
             (OUT / (out.stem + ".json")).write_text(json.dumps(meta, ensure_ascii=False))
             _job.update(state="done", progress=_job["total"], msg="完了", url=f"/custom_out/{out.name}", took=round(time.time() - _job["started"], 1))
         else:
-            _job.update(state="error", msg="失敗しました: " + last.decode(errors="replace").strip().splitlines()[-1][:300] if last.strip() else "失敗しました")
+            lines = [x for x in re.split(r"[\r\n]+", last.decode(errors="replace")) if x.strip() and not re.fullmatch(r"\d+/\d+", x.strip())]   # 進み具合の行は除く
+            _job.update(state="error", msg=("失敗しました（終了コード %s）: " % code + " / ".join(lines[-3:])[-500:]) if lines else "失敗しました（終了コード %s）" % code)
         _cleanup(_job.get("tmp"))
         _rm_file(_job.get("tmp_file"))
 
