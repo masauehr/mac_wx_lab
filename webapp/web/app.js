@@ -359,6 +359,55 @@ async function drawOv(n) {
     (hb >= 0 ? hb.toFixed(0) + "時間前" : (-hb).toFixed(0) + "時間後（終点を過ぎています）") + "。● がその時刻の空気塊の位置（太い線=通ってきた道、点線=これから通る道）" + (shown ? "" : "。この時刻の位置は、軌跡の範囲外です");
 }
 
+// ---------- 通常版で流跡線を計算する（図をクリックして始点を決める。ローカル専用） ----------
+// 図の画素 → 緯度経度（/api/unproj_points）→ 後方流跡線（/api/traj）→ 上の重ね表示（OV）へ。計算するのは、図の「初期＋予報時間」の時刻を終点とする流跡線。
+const TC = { pts: [] };
+const TC_COLORS = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf", "#0b3d91", "#b35c00", "#116611", "#8b0000", "#4b2a7b", "#5a3a2a"];
+const tcSay = (t, err) => { const m = $("tcMsg"); m.textContent = t; m.style.color = err ? "#b00" : ""; };
+function trajKey() {                                                     // いま見ているモデルに対応する、WRF の計算結果（初期時刻/実験ID）
+  if (st.model === "wrf") return st.init + "/ctl";
+  const mm = /^x_(.+)_d\d\d$/.exec(st.model);
+  return mm ? st.init + "/" + mm[1] : null;
+}
+const validIso = () => new Date(Date.UTC(+st.init.slice(0, 4), +st.init.slice(4, 6) - 1, +st.init.slice(6, 8), +st.init.slice(8)) + st.ft * 3600e3).toISOString().slice(0, 16);
+async function tcClick(ev, n) {
+  if (STATIC || !$("tcChk").checked) return;
+  const key = trajKey();
+  if (!key) { tcSay("このモデル（" + (INDEX.labels[st.model] || st.model) + "）には WRF の出力がないので、流跡線は計算できません。WRF のモデルを選んでください", true); return; }
+  if (st.chart === "verif") { tcSay("この図（検証）では、始点を決められません", true); return; }
+  const img = $("img" + n), r = img.getBoundingClientRect();
+  const px = (ev.clientX - r.left) / r.width * img.naturalWidth, py = (ev.clientY - r.top) / r.height * img.naturalHeight;
+  tcSay("計算中…");
+  try {
+    const ll = (await api("/api/unproj_points", { init: st.init, region: st.region, points: [[px, py]] })).latlon[0];
+    if (!ll) { tcSay("地図の外です（図の地図の部分をクリックしてください）", true); return; }
+    TC.pts.push([Math.round(ll[0] * 1000) / 1000, Math.round(ll[1] * 1000) / 1000]);
+    if (TC.pts.length > 12) TC.pts.shift();
+    await tcCompute();
+  } catch (e) { tcSay(e.message, true); }
+}
+async function tcCompute() {
+  const key = trajKey();
+  if (!key) { tcSay("このモデルには WRF の出力がありません", true); return; }
+  if (!TC.pts.length) { tcSay("図をクリックして、始点を決めてください"); return; }
+  const zs = $("tcZ").value.split(",").map((s) => parseFloat(s)).filter((v) => !isNaN(v)), hours = +$("tcH").value;
+  if (!zs.length) { tcSay("高度を入れてください（例: 500,1500,3000）", true); return; }
+  tcSay("計算中…");
+  let r;
+  try { r = await api("/api/traj", { key, end: validIso(), points: TC.pts, zs, hours }); } catch (e) { TC.pts.pop(); tcSay(e.message, true); return; }
+  const ok = r.trajs.map((t, i) => ({ t, i })).filter((o) => o.t.rec.length);
+  if (!ok.length) { TC.pts.pop(); tcSay("始点が、この時刻の WRF の計算領域の外です。領域の中をクリックしてください", true); return; }
+  OV.data = { id: Date.now(), key, label: (INDEX.labels[st.model] || st.model) + "（" + fmtInit(st.init) + "）", end: r.end, hours: r.hours,
+    trajs: ok.map((o) => ({ label: o.t.label, color: TC_COLORS[o.i % TC_COLORS.length], pts: o.t.rec.map((p) => [+p.lat.toFixed(3), +p.lon.toFixed(3), +p.hours_before.toFixed(3), Math.round(p.z), p.dom]) })) };
+  OV.xy = {};
+  try { localStorage.setItem("trajOverlay", JSON.stringify(OV.data)); } catch (e) { /* 保存できなくても、この画面では表示できる */ }
+  $("ovBox").hidden = $("ovClear").hidden = false; $("ovChk").checked = true;
+  drawOverlays();
+  const lost = r.trajs.length - ok.length;
+  tcSay("始点 " + TC.pts.length + " 地点・" + ok.length + " 本（終点 " + r.end.replace("T", " ") + "UTC・" + r.hours + "時間さかのぼる）" + (lost ? "　※" + lost + " 本は、始点が領域の外" : "") + "。時刻（スライダー）を動かすと、● が動きます");
+}
+function tcClear() { TC.pts = []; tcSay(""); $("ovClear").click(); }
+
 async function main() {
   loadHash();
   await loadRuns();
@@ -411,7 +460,14 @@ async function main() {
   addEventListener("resize", drawOverlays);
   addEventListener("storage", () => { loadOv(); drawOverlays(); });     // 流跡線の画面で保存されたとき
   $("ovChk").onchange = drawOverlays;
-  $("ovClear").onclick = () => { try { localStorage.removeItem("trajOverlay"); } catch (e) { /* 使えない環境 */ } OV.data = null; $("ovBox").hidden = $("ovClear").hidden = true; drawOverlays(); };
+  if (!STATIC) {                                                          // 図をクリックして流跡線を計算する
+    $("tcBar").hidden = false;
+    $("img1").addEventListener("click", (e) => tcClick(e, 1)); $("img2").addEventListener("click", (e) => tcClick(e, 2));
+    $("tcChk").onchange = () => { document.body.classList.toggle("tcOn", $("tcChk").checked); if ($("tcChk").checked) tcSay("図の地図の部分をクリックすると、その場所の空気塊の流跡線を計算します"); };
+    $("tcRe").onclick = tcCompute;
+    $("tcClear").onclick = tcClear;
+  }
+  $("ovClear").onclick = () => { TC.pts = []; try { localStorage.removeItem("trajOverlay"); } catch (e) { /* 使えない環境 */ } OV.data = null; $("ovBox").hidden = $("ovClear").hidden = true; drawOverlays(); };
   if (STATIC) { $("btnPublish").hidden = true; $("lnkCustom").hidden = true; $("lnkWrf").hidden = true; $("lnkTraj").hidden = true; $("lnkVol").hidden = true; $("btnRun").hidden = true; $("jobMsg").hidden = true; document.body.classList.add("static"); }
   await refresh();
   if (!STATIC) pollJob();

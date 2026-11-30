@@ -302,6 +302,14 @@ class H(BaseHTTPRequestHandler):
                     return self._send(400, {"error": str(e)})
                 except Exception as e:  # noqa: BLE001
                     return self._send(500, {"error": f"降水量の取得に失敗しました: {type(e).__name__}: {e}"})
+            if path == "/api/unproj_points":
+                import ovapi
+                try:
+                    return self._send(200, ovapi.unproj_points(body))
+                except ValueError as e:
+                    return self._send(400, {"error": str(e)})
+                except Exception as e:  # noqa: BLE001
+                    return self._send(500, {"error": f"座標の変換に失敗しました: {type(e).__name__}: {e}"})
             if path == "/api/proj_points":
                 import ovapi
                 try:

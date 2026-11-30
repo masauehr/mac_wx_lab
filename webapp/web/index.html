@@ -64,6 +64,15 @@
   </div>
   <div id="timeInfo"></div>
   <div id="ovNote" class="note" hidden></div>
+  <div id="tcBar" class="note" hidden>
+    <label title="オンにして図をクリックすると、その場所・その時刻（初期＋予報時間）の空気塊について、後方流跡線を計算して図に重ねます（WRF のモデルのみ）"><input type="checkbox" id="tcChk"> <b>図をクリックして流跡線を計算</b></label>
+    <label>高度 <input id="tcZ" value="500,1500,3000" style="width:110px" title="終点の高度 [m]（海抜・カンマ区切り）"> m</label>
+    <label>さかのぼる <input id="tcH" type="number" value="6" min="1" max="48" style="width:52px"> 時間</label>
+    <button id="tcRe" title="始点はそのままで、高度・時間を変えて計算し直します">再計算</button>
+    <button id="tcClear" title="始点と流跡線を消します">始点をクリア</button>
+    <a href="traj.html" title="降水の濃い所を始点にする・動画にする・図を保存するなど、詳しい操作は流跡線の画面で">流跡線の画面で詳しく</a>
+    <span id="tcMsg"></span>
+  </div>
 
   <div id="views">
     <div class="view" id="view1">
