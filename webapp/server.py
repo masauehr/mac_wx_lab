@@ -88,6 +88,17 @@ def publish_start(inits):
     PUB["started"], PUB["inits"] = time.time(), inits
 
 
+def publish_gallery_start():
+    """ギャラリー（動画・図）だけを公開サイトへ反映する。画像は作り直さないので、数秒〜数十秒で済む"""
+    if PUB["proc"] is not None and PUB["proc"].poll() is None:
+        raise RuntimeError("公開の処理が実行中です。終わってからもう一度押してください")
+    PUB_LOG.parent.mkdir(exist_ok=True)
+    lf = open(PUB_LOG, "w")
+    PUB["proc"] = subprocess.Popen([jobs.PY, "webapp/publish_static.py", "--gallery-only"], cwd=HERE.parent,
+                                   stdout=lf, stderr=subprocess.STDOUT, start_new_session=True)
+    PUB["started"], PUB["inits"] = time.time(), []
+
+
 def publish_status():
     p = PUB["proc"]
     st = "none" if p is None else ("running" if p.poll() is None else ("done" if p.returncode == 0 else "error"))
@@ -243,6 +254,12 @@ class H(BaseHTTPRequestHandler):
                     return self._send(200, {"ok": True})
                 except ValueError as e:
                     return self._send(400, {"error": str(e)})
+            if path == "/api/publish_gallery":
+                try:
+                    publish_gallery_start()
+                    return self._send(200, publish_status())
+                except RuntimeError as e:
+                    return self._send(409, {"error": str(e)})
             if path == "/api/publish":
                 try:
                     publish_start(list(body.get("inits", [])))

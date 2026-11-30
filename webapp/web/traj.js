@@ -314,17 +314,40 @@ $("btnJson").onclick = () => {
 };
 // ---------- 公開サイトのギャラリーに載せる（動画・図。載るのは、通常版の「公開サイトへ反映」を押したとき） ----------
 function pngPubBtn() { const b = $("pngPub"); b.hidden = !st.pngName; b.textContent = st.pngPub ? "公開から外す（図）" : "この図を公開サイトに載せる"; }
-async function togglePub(name, cur) { return (await api("/api/media_publish", { name, on: !cur })).published; }
+// 公開リストに入れて（外して）、ギャラリーだけを公開サイトへ反映する（確認つき。画像は作り直さないので、数十秒で終わる）
+const PUBLIC_GALLERY = "https://masauehr.github.io/mac_wx_lab/gallery.html";
+async function publishNow(name, cur, what) {
+  const on = !cur;
+  if (!confirm((on ? what + "を、公開サイトのギャラリーに載せます。" : what + "を、公開サイトのギャラリーから外します。") +
+      "\n\nギャラリーだけを更新します（反映に数十秒。公開サイトに表示されるまで、さらに約10分かかります）。よろしいですか？")) return null;
+  await api("/api/media_publish", { name, on });
+  await api("/api/publish_gallery", {});
+  for (let i = 0; i < 120; i++) {                                         // 終わるまで待つ（最大2分）
+    await new Promise((r) => setTimeout(r, 1000));
+    const s = await api("/api/publish_status");
+    if (s.status === "running") continue;
+    if (s.status === "done") return { on, log: s.log };
+    throw new Error("公開に失敗しました: " + (s.log || []).slice(-3).join(" / "));
+  }
+  throw new Error("公開の処理が終わりません（サーバーのログを確認してください）");
+}
 $("pngPub").onclick = async () => {
-  try { st.pngPub = await togglePub(st.pngName, st.pngPub); pngPubBtn(); say(st.pngPub ? "図を公開リストに入れました。通常版の「公開サイトへ反映」を押すと、公開サイトのギャラリーに載ります。" : "図を公開リストから外しました。"); }
-  catch (e) { say(e.message, "err"); }
+  $("pngPub").disabled = true; say("公開サイトへ反映しています…", "run");
+  try {
+    const r = await publishNow(st.pngName, st.pngPub, "この図");
+    if (r) { st.pngPub = r.on; pngPubBtn(); say((r.on ? "図を公開サイトへ反映しました" : "図を公開サイトから外しました") + "。表示されるまで約10分かかります（ギャラリー: " + PUBLIC_GALLERY + "）。"); }
+    else say("");
+  } catch (e) { say(e.message, "err"); }
+  $("pngPub").disabled = false;
 };
 $("vidPub").onclick = async () => {
+  $("vidPub").disabled = true; $("vidPubMsg").textContent = "公開サイトへ反映しています…";
   try {
-    st.vidPub = await togglePub(st.vidName, st.vidPub);
-    $("vidPub").textContent = st.vidPub ? "公開から外す" : "公開サイトに載せる";
-    $("vidPubMsg").textContent = st.vidPub ? "公開リストに入れました。通常版の「公開サイトへ反映」を押すと、ギャラリーに載ります。" : "公開リストから外しました。";
+    const r = await publishNow(st.vidName, st.vidPub, "この動画");
+    if (r) { st.vidPub = r.on; $("vidPub").textContent = r.on ? "公開から外す" : "公開サイトに載せる"; $("vidPubMsg").textContent = (r.on ? "公開サイトへ反映しました" : "公開サイトから外しました") + "。表示されるまで約10分かかります。"; }
+    else $("vidPubMsg").textContent = "";
   } catch (e) { $("vidPubMsg").textContent = e.message; }
+  $("vidPub").disabled = false;
 };
 
 // ---------- 動画（mp4）を作る（別プロセス。立体動画と同じ仕組みで、進み具合を /api/vol_status で見る） ----------

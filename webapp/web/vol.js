@@ -69,12 +69,31 @@ function pubBtn() {                                                       // 「
   const b = $("vPub");
   b.hidden = !st.curName; b.textContent = st.curPub ? "公開から外す" : "公開サイトに載せる";
 }
+// 公開リストに入れて（外して）、ギャラリーだけを公開サイトへ反映する（確認つき。画像は作り直さないので、数十秒で終わる）
+const PUBLIC_GALLERY = "https://masauehr.github.io/mac_wx_lab/gallery.html";
+async function publishNow(name, cur, what) {
+  const on = !cur;
+  if (!confirm((on ? what + "を、公開サイトのギャラリーに載せます。" : what + "を、公開サイトのギャラリーから外します。") +
+      "\n\nギャラリーだけを更新します（反映に数十秒。公開サイトに表示されるまで、さらに約10分かかります）。よろしいですか？")) return null;
+  await api("/api/media_publish", { name, on });
+  await api("/api/publish_gallery", {});
+  for (let i = 0; i < 120; i++) {                                         // 終わるまで待つ（最大2分）
+    await new Promise((r) => setTimeout(r, 1000));
+    const s = await api("/api/publish_status");
+    if (s.status === "running") continue;
+    if (s.status === "done") return { on, log: s.log };
+    throw new Error("公開に失敗しました: " + (s.log || []).slice(-3).join(" / "));
+  }
+  throw new Error("公開の処理が終わりません（サーバーのログを確認してください）");
+}
 $("vPub").onclick = async () => {
+  $("vPub").disabled = true; $("vPubMsg").textContent = "公開サイトへ反映しています…";
   try {
-    await api("/api/media_publish", { name: st.curName, on: !st.curPub });
-    st.curPub = !st.curPub; pubBtn(); loadList();
-    $("vPubMsg").textContent = st.curPub ? "公開リストに入れました。通常版の「公開サイトへ反映」を押すと、公開サイトのギャラリーに載ります。" : "公開リストから外しました。次の「公開サイトへ反映」で消えます。";
+    const r = await publishNow(st.curName, st.curPub, "この動画");
+    if (r) { st.curPub = r.on; pubBtn(); loadList(); $("vPubMsg").innerHTML = (r.on ? "公開サイトへ反映しました" : "公開サイトから外しました") + "。表示されるまで約10分かかります（<a href=\"" + PUBLIC_GALLERY + "\" target=\"_blank\" rel=\"noopener\">公開サイトのギャラリー</a>）。"; }
+    else $("vPubMsg").textContent = "";
   } catch (e) { $("vPubMsg").textContent = e.message; }
+  $("vPub").disabled = false;
 };
 function show(meta, url) {
   st.current = url; st.curName = meta.name.replace(/\.mp4$/, ""); st.curPub = !!meta.published; $("vPubMsg").textContent = ""; pubBtn();
