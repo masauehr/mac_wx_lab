@@ -300,7 +300,7 @@ const OV = { data: null, xy: {} };
 function loadOv() {
   if (STATIC) return;
   try { OV.data = JSON.parse(localStorage.getItem("trajOverlay") || "null"); } catch (e) { OV.data = null; }
-  $("ovBox").hidden = $("ovClear").hidden = !OV.data;
+  $("ovBox").hidden = $("ovClear").hidden = $("ovAnyBox").hidden = !OV.data;
 }
 async function ovPixels(region) {
   const key = `${st.init}|${region}|${OV.data.id}`;
@@ -313,9 +313,17 @@ async function ovPixels(region) {
 function drawOverlays() { drawOv(1); drawOv(2); }
 async function drawOv(n) {
   const img = $("img" + n), cv = $("ov" + n);
-  const on = !STATIC && OV.data && $("ovChk").checked && INDEX && !img.hidden && img.naturalWidth && st.chart !== "verif" && (n === 1 || st.cmp);
+  const want = !STATIC && OV.data && $("ovChk").checked && INDEX && !img.hidden && img.naturalWidth && st.chart !== "verif" && (n === 1 || st.cmp);
+  // 流跡線は、ある WRF の結果から計算したもの。既定では、その WRF の図（同じ初期時刻・同じ実験）にだけ重ねる。別のモデルの図は、チェックしたときだけ
+  const matched = (m) => !!OV.data && trajKey(m) === OV.data.key;
+  const mine = matched(n === 1 ? st.model : st.model2);
+  const on = want && (mine || $("ovAny").checked);
   cv.hidden = !on;
-  if (n === 1) $("ovNote").hidden = !on;
+  if (n === 1) {
+    const skipped = want && !($("ovAny").checked) && (!matched(st.model) || (st.cmp && !matched(st.model2)));      // 重ねていない図がある
+    $("ovNote").hidden = !(on || skipped);
+    if (skipped && !on) $("ovNote").textContent = "流跡線（" + OV.data.label + "）は、この WRF の結果から計算したものなので、別のモデル・初期時刻の図には重ねていません。比較したいときは、ヘッダーの「他のモデルの図にも重ねる」にチェックしてください（別の予報との比較になります）。";
+  }
   if (!on) return;
   let xy;
   try { xy = await ovPixels(st.region); } catch (e) { cv.hidden = true; if (n === 1) $("ovNote").textContent = "流跡線を重ねられません: " + e.message; return; }
@@ -356,7 +364,8 @@ async function drawOv(n) {
   });
   g.globalAlpha = 1;
   if (n === 1) $("ovNote").textContent = "流跡線: " + OV.data.label + "　終点 " + OV.data.end.replace("T", " ") + "UTC・" + OV.data.hours + "時間さかのぼる　／　この図の時刻は終点の" +
-    (hb >= 0 ? hb.toFixed(0) + "時間前" : (-hb).toFixed(0) + "時間後（終点を過ぎています）") + "。● がその時刻の空気塊の位置（太い線=通ってきた道、点線=これから通る道）" + (shown ? "" : "。この時刻の位置は、軌跡の範囲外です");
+    (hb >= 0 ? hb.toFixed(0) + "時間前" : (-hb).toFixed(0) + "時間後（終点を過ぎています）") + "。● がその時刻の空気塊の位置（太い線=通ってきた道、点線=これから通る道）" + (shown ? "" : "。この時刻の位置は、軌跡の範囲外です") +
+    (matched(st.model) && (!st.cmp || matched(st.model2)) ? "" : "　※流跡線は WRF の結果から計算したもので、別のモデル・初期時刻の図にも重ねています（別の予報との比較）");
 }
 
 // ---------- 通常版で流跡線を計算する（図をクリックして始点を決める。ローカル専用） ----------
@@ -364,9 +373,9 @@ async function drawOv(n) {
 const TC = { pts: [] };
 const TC_COLORS = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf", "#0b3d91", "#b35c00", "#116611", "#8b0000", "#4b2a7b", "#5a3a2a"];
 const tcSay = (t, err) => { const m = $("tcMsg"); m.textContent = t; m.style.color = err ? "#b00" : ""; };
-function trajKey() {                                                     // いま見ているモデルに対応する、WRF の計算結果（初期時刻/実験ID）
-  if (st.model === "wrf") return st.init + "/ctl";
-  const mm = /^x_(.+)_d\d\d$/.exec(st.model);
+function trajKey(model = st.model) {                                       // そのモデルに対応する、WRF の計算結果（初期時刻/実験ID）。WRF 以外は null
+  if (model === "wrf") return st.init + "/ctl";
+  const mm = /^x_(.+)_d\d\d$/.exec(model);
   return mm ? st.init + "/" + mm[1] : null;
 }
 const validIso = () => new Date(Date.UTC(+st.init.slice(0, 4), +st.init.slice(4, 6) - 1, +st.init.slice(6, 8), +st.init.slice(8)) + st.ft * 3600e3).toISOString().slice(0, 16);
@@ -401,7 +410,7 @@ async function tcCompute() {
     trajs: ok.map((o) => ({ label: o.t.label, color: TC_COLORS[o.i % TC_COLORS.length], pts: o.t.rec.map((p) => [+p.lat.toFixed(3), +p.lon.toFixed(3), +p.hours_before.toFixed(3), Math.round(p.z), p.dom]) })) };
   OV.xy = {};
   try { localStorage.setItem("trajOverlay", JSON.stringify(OV.data)); } catch (e) { /* 保存できなくても、この画面では表示できる */ }
-  $("ovBox").hidden = $("ovClear").hidden = false; $("ovChk").checked = true;
+  $("ovBox").hidden = $("ovClear").hidden = $("ovAnyBox").hidden = false; $("ovChk").checked = true;
   drawOverlays();
   const lost = r.trajs.length - ok.length;
   tcSay("始点 " + TC.pts.length + " 地点・" + ok.length + " 本（終点 " + r.end.replace("T", " ") + "UTC・" + r.hours + "時間さかのぼる）" + (lost ? "　※" + lost + " 本は、始点が領域の外" : "") + "。時刻（スライダー）を動かすと、● が動きます");
@@ -459,7 +468,7 @@ async function main() {
   $("img1").addEventListener("load", drawOverlays); $("img2").addEventListener("load", drawOverlays);
   addEventListener("resize", drawOverlays);
   addEventListener("storage", () => { loadOv(); drawOverlays(); });     // 流跡線の画面で保存されたとき
-  $("ovChk").onchange = drawOverlays;
+  $("ovChk").onchange = drawOverlays; $("ovAny").onchange = drawOverlays;
   if (!STATIC) {                                                          // 図をクリックして流跡線を計算する
     $("tcBar").hidden = false;
     $("img1").addEventListener("click", (e) => tcClick(e, 1)); $("img2").addEventListener("click", (e) => tcClick(e, 2));
@@ -467,7 +476,7 @@ async function main() {
     $("tcRe").onclick = tcCompute;
     $("tcClear").onclick = tcClear;
   }
-  $("ovClear").onclick = () => { TC.pts = []; try { localStorage.removeItem("trajOverlay"); } catch (e) { /* 使えない環境 */ } OV.data = null; $("ovBox").hidden = $("ovClear").hidden = true; drawOverlays(); };
+  $("ovClear").onclick = () => { TC.pts = []; try { localStorage.removeItem("trajOverlay"); } catch (e) { /* 使えない環境 */ } OV.data = null; $("ovBox").hidden = $("ovClear").hidden = $("ovAnyBox").hidden = true; drawOverlays(); };
   if (STATIC) { $("btnPublish").hidden = true; $("lnkCustom").hidden = true; $("lnkWrf").hidden = true; $("lnkTraj").hidden = true; $("lnkVol").hidden = true; $("btnRun").hidden = true; $("jobMsg").hidden = true; document.body.classList.add("static"); }
   await refresh();
   if (!STATIC) pollJob();
