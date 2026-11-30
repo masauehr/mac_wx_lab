@@ -10,7 +10,7 @@
     雨 QRAIN（青。強い雨は黄色）を、等値面で
   - 出力は1時間ごとなので、間は線形に混ぜて（--sub 個ずつ補間）動きをなめらかにしている（本当の動きではない）
   - カメラは、南東側から見下ろす位置から、動画の間にゆっくり回り込む
-等値面は、画面の都合で文字は英数字（VTK の既定フォントが日本語に対応していないため）。
+文字（時刻・凡例・注記）は、VTK の既定フォントが日本語に対応していないため、撮った画像に日本語フォント（ヒラギノなど）で描き足している（draw_texts）。
 """
 import argparse
 import subprocess
@@ -69,6 +69,65 @@ def contour(grid, name, arr, level):
     except Exception:  # noqa: BLE001  等値面が無いとき
         return None
     return m if m.n_points else None
+
+
+def jp_font(size):
+    """日本語が出るフォント（macOS のヒラギノなど）。見つからなければ PIL の標準（日本語は出ない）"""
+    import matplotlib.font_manager as fm
+    from PIL import ImageFont
+    for fam in ("Hiragino Sans", "Hiragino Kaku Gothic ProN", "Arial Unicode MS", "Noto Sans CJK JP", "IPAexGothic"):
+        try:
+            return ImageFont.truetype(fm.findfont(fm.FontProperties(family=fam), fallback_to_default=False), size)
+        except Exception:  # noqa: BLE001
+            continue
+    return ImageFont.load_default()
+
+
+def draw_texts(png, title, th, exag):
+    """画像に、日本語の文字を描き足す。左上に時刻、**右上に凡例（縦に並べる）**、下に注記。
+    VTK の標準フォントは日本語が出ないので、撮った画像に描く。文字の大きさは、画像の幅に合わせる"""
+    from PIL import Image, ImageDraw
+    im = Image.open(png).convert("RGBA")
+    W, H = im.size
+    layer = Image.new("RGBA", im.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    fs = max(14, round(W / 52))                               # 本文の大きさ（1280 幅で 25px）
+    f_t, f_l, f_n = jp_font(round(fs * 1.0)), jp_font(round(fs * 0.92)), jp_font(max(11, round(fs * 0.6)))
+    # 左上: 時刻
+    tb = d.multiline_textbbox((0, 0), title, font=f_t, spacing=round(fs * 0.2))                # 2行（領域・時刻）。凡例と重ならないように、幅を狭くする
+    pad = round(fs * 0.4)
+    d.rounded_rectangle([8, 8, 8 + (tb[2] - tb[0]) + 2 * pad, 8 + (tb[3] - tb[1]) + 2 * pad], radius=pad, fill=(255, 255, 255, 215))
+    d.multiline_text((8 + pad - tb[0], 8 + pad - tb[1]), title, font=f_t, fill=(20, 20, 20, 255), spacing=round(fs * 0.2))
+    # 右上: 凡例（縦に並べる。色の四角＋名前＋しきい値）
+    items = [("雲水", (255, 255, 255), f"{th[0]:g} g/kg 以上"), ("氷・雪・あられ", (168, 224, 255), f"{th[1]:g} g/kg 以上"),
+             ("雨", (31, 95, 255), f"{th[2]:g} g/kg 以上"), ("強い雨", (255, 176, 0), f"{th[3]:g} g/kg 以上")]
+    sw, gap = round(fs * 1.5), round(fs * 0.55)
+    rows = []
+    for name, col, sub in items:
+        nb, sb = d.textbbox((0, 0), name, font=f_l), d.textbbox((0, 0), sub, font=f_n)
+        rows.append((name, col, sub, nb, sb))
+    box_w = max(sw + gap + (r[3][2] - r[3][0]) + gap + (r[4][2] - r[4][0]) for r in rows) + 2 * pad
+    row_h = round(fs * 1.55)
+    head = "凡例（色）"
+    hb = d.textbbox((0, 0), head, font=f_n)
+    box_h = (hb[3] - hb[1]) + pad + row_h * len(rows) + pad
+    x0, y0 = W - box_w - 8, 8
+    d.rounded_rectangle([x0, y0, x0 + box_w, y0 + box_h], radius=pad, fill=(255, 255, 255, 225), outline=(120, 120, 120, 255))
+    d.text((x0 + pad - hb[0], y0 + pad * 0.6 - hb[1]), head, font=f_n, fill=(90, 90, 90, 255))
+    y = y0 + pad * 0.6 + (hb[3] - hb[1]) + pad * 0.5
+    for name, col, sub, nb, sb in rows:
+        cy = y + row_h / 2
+        d.rectangle([x0 + pad, cy - sw * 0.35, x0 + pad + sw, cy + sw * 0.35], fill=col + (255,), outline=(60, 60, 60, 255), width=2)
+        d.text((x0 + pad + sw + gap - nb[0], cy - (nb[3] - nb[1]) / 2 - nb[1]), name, font=f_l, fill=(20, 20, 20, 255))
+        d.text((x0 + box_w - pad - (sb[2] - sb[0]) - sb[0], cy - (sb[3] - sb[1]) / 2 - sb[1] + fs * 0.12), sub, font=f_n, fill=(80, 80, 80, 255))
+        y += row_h
+    # 下: 注記（方位の目印の右）
+    note = f"高さを{exag:g}倍に強調　／　1時間ごとの出力の間は線形に補間（雲の本当の動きではありません）"
+    nb = d.textbbox((0, 0), note, font=f_n)
+    nx, ny = round(W * 0.14), H - (nb[3] - nb[1]) - 10
+    d.rounded_rectangle([nx - 6, ny - 4, nx + (nb[2] - nb[0]) + 6, ny + (nb[3] - nb[1]) + 6], radius=6, fill=(255, 255, 255, 200))
+    d.text((nx - nb[0], ny - nb[1]), note, font=f_n, fill=(40, 40, 40, 255))
+    Image.alpha_composite(im, layer).convert("RGB").save(png)
 
 
 def draw_compass(png, az, el):
@@ -130,11 +189,9 @@ def render(path, out, dom, sub, exag, ztop, fps, size, sweep, th, elev, tmp_keep
         pl.camera.focal_point = (cx, cy, cz * 0.55)
         pl.camera.up = (0, 0, 1)
         jst = t + timedelta(hours=9)
-        pl.add_text(f"WRF {dom} ({dx / 1000:g} km)   {t:%Y-%m-%d %H:%M} UTC  ({jst:%d} {jst:%H:%M} JST)", position="upper_left", font_size=11, color="black")
-        pl.add_text(f"white: cloud water   light blue: ice/snow/graupel   blue: rain   yellow: heavy rain   (height x{exag:g}, hourly output interpolated)",
-                    position="lower_left", font_size=8, color="black")
         pl.screenshot(str(tmp / f"f{n:04d}.png"))
         draw_compass(tmp / f"f{n:04d}.png", az, el)
+        draw_texts(tmp / f"f{n:04d}.png", f"WRF {dom}（{dx / 1000:g}km）\n{t:%Y-%m-%d %H:%M} UTC（{jst:%d}日 {jst:%H:%M} JST）", th, exag)
         pl.close()
         print(f"\r{n + 1}/{n_frames}", end="", flush=True)
         if still:                                              # プレビュー: 1コマだけ作って終わる（動画にしない）
