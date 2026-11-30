@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ギャラリー — Mac 数値予報ビューア</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  #grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(440px,1fr)); gap:14px; max-width:1500px; margin:0 auto; padding:14px 16px 30px; }
+  figure { margin:0; background:#fff; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  figure img { width:100%; display:block; cursor:zoom-in; }
+  figure video { width:100%; display:block; background:#000; }
+  figcaption { padding:6px 10px; font-size:12px; color:#334; } figcaption .n { color:#b35c00; }
+  .adm { padding:0 10px 8px; } .adm button { font-size:12px; padding:2px 10px; }
+  #empty { padding:30px; color:#667; text-align:center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ギャラリー</h1>
+  <a href="./">← 天気図ビューア</a>
+  <span style="color:#667;font-size:12px">任意作図（平面図・断面図・エマグラム）の図、後方流跡線の図・動画、立体動画のうち、公開に載せたもの</span>
+</header>
+<div id="msg" hidden style="max-width:1500px;margin:8px auto 0;padding:6px 16px;font-size:13px"></div>
+<div id="grid"></div>
+<footer><p class="credit">図は元データ・モデル出力を加工して作図した参考図です（公式予報ではありません）。出典・ライセンスは <a href="NOTICE.md">NOTICE</a> を参照。</p></footer>
+<script src="config.js"></script>
+<script>
+(async () => {
+  const static_ = !!window.STATIC_SITE;
+  const api = async (path, body) => {
+    const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : undefined);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || r.status);
+    return j;
+  };
+  const g = document.getElementById("grid"), msg = document.getElementById("msg");
+  const say = (t, err) => { msg.textContent = t; msg.style.color = err ? "#b00" : "#444"; msg.hidden = !t; };
+  let items = [];
+  const cap = (it) => `<figcaption>${it.caption}${it.note ? `<div class="n">${it.note}</div>` : ""}</figcaption>`;
+  const adm = (it) => (static_ || !it.id) ? "" : `<div class="adm"><button class="off" title="公開リストから外し、公開サイトのギャラリーからも消します（ギャラリーだけの更新）">公開から外す</button></div>`;
+  function render() {
+    if (!items.length) { g.innerHTML = '<div id="empty">まだ公開された図がありません。</div>'; return; }
+    g.innerHTML = items.map((it, i) => it.type === "video"
+      ? `<figure data-i="${i}"><video controls loop muted playsinline preload="metadata" ${it.poster ? `poster="${it.poster}"` : ""} src="${it.file}"></video>${cap(it)}${adm(it)}</figure>`        // 動画（流跡線・立体動画）
+      : `<figure data-i="${i}"><a href="${it.file}" target="_blank" rel="noopener"><img loading="lazy" src="${it.file}" alt=""></a>${cap(it)}${adm(it)}</figure>`).join("");
+  }
+  async function load() {
+    try { items = await api(static_ ? "data/gallery.json" : "/api/gallery"); } catch (e) { items = []; }
+    render();
+  }
+  // 公開から外して、ギャラリーだけを公開サイトへ反映する（確認つき）
+  g.addEventListener("click", async (e) => {
+    const b = e.target.closest(".off");
+    if (!b) return;
+    const it = items[+b.closest("figure").dataset.i];
+    if (!confirm("このギャラリーの項目を、公開サイトから外します。\n\n" + it.caption + "\n\nギャラリーだけを更新します（反映に数十秒。公開サイトから消えるまで、さらに約10分かかります）。ローカルのファイルは消えません。よろしいですか？")) return;
+    b.disabled = true; say("公開サイトへ反映しています…");
+    try {
+      if (it.kind === "custom") await api("/api/custom_publish", { key: it.id, on: false });
+      else await api("/api/media_publish", { name: it.id, on: false });
+      await api("/api/publish_gallery", {});
+      let retried = false;
+      for (let k = 0; k < 120; k++) {
+        await new Promise((r) => setTimeout(r, 1000));
+        const s = await api("/api/publish_status");
+        if (s.status === "running") continue;
+        if (s.status !== "done" && !retried && !(s.log || []).length) { retried = true; await api("/api/publish_gallery", {}); continue; }      // ログが空のまま異常終了したときは、1回だけやり直す
+        if (s.status !== "done") throw new Error("公開に失敗しました（終了コード " + s.returncode + "）: " + (s.log || []).slice(-3).join(" / "));
+        say("公開サイトから外しました。消えるまで約10分かかります。"); await load(); return;
+      }
+      throw new Error("公開の処理が終わりません（サーバーのログを確認してください）");
+    } catch (err) { say(err.message, true); b.disabled = false; }
+  });
+  await load();
+})();
+</script>
+</body>
+</html>
