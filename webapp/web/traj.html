@@ -17,6 +17,8 @@
   .form { display:grid; grid-template-columns:auto 1fr; gap:6px 10px; align-items:center; font-size:13px; }
   .form input, .form select { font:inherit; padding:3px 6px; border:1px solid var(--line); border-radius:5px; width:100%; }
   .form small { grid-column:1 / -1; color:#667; }
+.altlab { background:none; border:none; pointer-events:none; }
+  .altlab span { font-size:11px; font-weight:600; white-space:nowrap; text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 2px #fff,0 0 2px #fff; }
   #pts { font-size:13px; margin:4px 0; }
   #pts span { display:inline-block; background:#eef0f4; border-radius:12px; padding:1px 4px 1px 9px; margin:2px 4px 2px 0; }
   #pts button { border:none; background:none; padding:0 5px; color:#a33; cursor:pointer; }
@@ -69,6 +71,7 @@
           <button id="btnPeaks" style="margin-top:4px" title="降水の時刻の降水量が大きい所（極大）を、強い順に3か所、始点に追加します">降水の濃い所を始点に追加（上位3か所）</button>
         </div>
         <small id="rainNote">その時刻までの降水量を、地図の下に重ねます（領域ごと。細かい領域が上）。軌跡を計算したあとは、その時刻の空気塊の位置を ● で示します。</small>
+        <label for="alt">高度ラベル</label><select id="alt" title="軌跡に沿って1時間ごとに高度を表示します。動画にも同じ設定を使います"><option value="1" selected>間引いて表示（1時間ごと）</option><option value="2">すべて表示（1時間ごと）</option><option value="0">なし</option></select>
         <label for="lat">始点 緯度 °N</label><input id="lat" type="number" step="0.01" placeholder="地図をクリック">
         <label for="lon">始点 経度 °E</label><input id="lon" type="number" step="0.01" placeholder="地図をクリック">
       </div>

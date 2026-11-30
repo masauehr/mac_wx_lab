@@ -7,7 +7,7 @@ const COLORS = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b"
 const DOM_COLORS = { d01: "#1a4fd0", d02: "#d05a1a", d03: "#1a9a4a" };
 const st = { opts: null, pts: [], result: null };
 const tcol = (t, i) => COLORS[(t.ci != null ? t.ci : i) % COLORS.length];       // 軌跡の色（計算したときの番号で固定。一部を消しても他の色が変わらない）
-let map = null, domLayer = null, ptLayer = null, resLayer = null, rainLayer = null, markLayer = null, rainSeq = 0, rainTimer = null;
+let map = null, domLayer = null, ptLayer = null, resLayer = null, rainLayer = null, markLayer = null, labelLayer = null, rainSeq = 0, rainTimer = null;
 
 const api = async (path, body) => {
   const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : undefined);
@@ -28,7 +28,8 @@ function initMap() {
   map.createPane("rain"); map.getPane("rain").style.zIndex = 250;           // 降水は、枠・軌跡より下、地図タイルより上
   map.getPane("rain").style.pointerEvents = "none";
   rainLayer = L.layerGroup().addTo(map);
-  domLayer = L.layerGroup().addTo(map); ptLayer = L.layerGroup().addTo(map); resLayer = L.layerGroup().addTo(map); markLayer = L.layerGroup().addTo(map);
+  domLayer = L.layerGroup().addTo(map); ptLayer = L.layerGroup().addTo(map); resLayer = L.layerGroup().addTo(map); markLayer = L.layerGroup().addTo(map); labelLayer = L.layerGroup().addTo(map);
+  map.on("zoomend", () => drawAltLabels(lastCur));                          // 拡大・縮小で重なり方が変わるので、間引きをやり直す
   map.on("click", (e) => { clickPoint(e.latlng.lat, e.latlng.lng); });
 }
 function drawDomains() {
@@ -187,20 +188,52 @@ async function drawRain() {
     : "この時刻には、その積算時間の降水データがありません（計算の開始直後など）。時刻を遅くするか、積算時間を短くしてください。";
   $("rainLegend").innerHTML = r.layers.length ? "降水量 [mm]: " + r.legend.map((k) => '<span class="sw" style="background:' + k.color + '"></span>' + k.label).join("　") : "";
 }
-function drawMarkers() {                                                 // スライダーの時刻に、各空気塊がいた位置を ● で示す
+function drawMarkers() {                                                 // スライダーの時刻に、各空気塊がいた位置を ● で示す（高度ラベルも描き直す）
   if (!map) return;
   markLayer.clearLayers();
-  if (!st.result) return;
-  const hb = (new Date(st.result.end + ":00Z") - new Date(rainIso() + ":00Z")) / 3600e3;     // 終点から何時間前か
-  if (hb < -1e-6) return;
-  st.result.trajs.forEach((t, i) => {
-    if (!t.rec.length) return;
-    const p = t.rec.reduce((a, b) => (Math.abs(b.hours_before - hb) < Math.abs(a.hours_before - hb) ? b : a));
-    if (Math.abs(p.hours_before - hb) > 0.1) return;                    // 軌跡がそこまで届いていない（打ち切り）
-    L.circleMarker([p.lat, p.lon], { radius: 8, color: "#000", fillColor: tcol(t, i), fillOpacity: 1, weight: 2 })
-      .bindTooltip(`${t.label}　${hb.toFixed(0)}時間前　高度 ${p.z.toFixed(0)}m　${p.p.toFixed(0)}hPa　(${p.dom})`).addTo(markLayer);
-  });
+  const cur = [];
+  if (st.result) {
+    const hb = (new Date(st.result.end + ":00Z") - new Date(rainIso() + ":00Z")) / 3600e3;     // 終点から何時間前か
+    if (hb >= -1e-6) st.result.trajs.forEach((t, i) => {
+      if (!t.rec.length) return;
+      const p = t.rec.reduce((a, b) => (Math.abs(b.hours_before - hb) < Math.abs(a.hours_before - hb) ? b : a));
+      if (Math.abs(p.hours_before - hb) > 0.1) return;                    // 軌跡がそこまで届いていない（打ち切り）
+      L.circleMarker([p.lat, p.lon], { radius: 8, color: "#000", fillColor: tcol(t, i), fillOpacity: 1, weight: 2 })
+        .bindTooltip(`${t.label}　${hb.toFixed(0)}時間前　高度 ${p.z.toFixed(0)}m　${p.p.toFixed(0)}hPa　(${p.dom})`).addTo(markLayer);
+      cur.push({ t, i, p });
+    });
+  }
+  drawAltLabels(cur);
 }
+
+// ---------- 高度ラベル（軌跡に沿って1時間ごと。画面上で重なるものは間引く） ----------
+let lastCur = [];
+const altText = (z) => Math.round(z / 10) * 10 + "m";
+function drawAltLabels(cur) {
+  lastCur = cur;
+  if (!labelLayer) return;
+  labelLayer.clearLayers();
+  const mode = +$("alt").value;                                          // 0=なし 1=間引く 2=全部
+  if (!st.result || mode === 0) return;
+  const H = 13, boxes = [];
+  const add = (p, c, bold, force) => {
+    const text = altText(p.z), W = text.length * (bold ? 7.4 : 6.4) + 4, pt = map.latLngToContainerPoint([p.lat, p.lon]);
+    const b = [pt.x + 7, pt.y - H - 3, pt.x + 7 + W, pt.y - 3];
+    if (!force && mode === 1 && boxes.some((o) => b[0] < o[2] && o[0] < b[2] && b[1] < o[3] && o[1] < b[3])) return;      // 先に置いたラベルと重なる→省く
+    boxes.push(b);
+    L.marker([p.lat, p.lon], { interactive: false, keyboard: false, icon: L.divIcon({ className: "altlab", iconSize: [W, H], iconAnchor: [-7, H + 3],
+      html: '<span style="color:' + c + (bold ? ";font-weight:800;font-size:13px" : "") + '">' + text + "</span>" }) }).addTo(labelLayer);
+  };
+  cur.forEach((o) => add(o.p, tcol(o.t, o.i), true, true));              // いまの位置の高度を先に置く（必ず出す。ほかのラベルはこれを避ける）
+  const curHb = cur.length ? cur[0].p.hours_before : null;
+  const cands = [];
+  st.result.trajs.forEach((t, i) => t.rec.forEach((p) => {
+    if (Math.abs(p.hours_before - Math.round(p.hours_before)) < 1e-6 && !(curHb !== null && Math.abs(p.hours_before - curHb) < 0.02)) cands.push({ t, i, p });
+  }));
+  cands.sort((a, b) => a.p.hours_before - b.p.hours_before || a.i - b.i);    // 終点に近い（新しい）順に優先
+  cands.forEach((o) => add(o.p, tcol(o.t, o.i), false, false));
+}
+
 // ---------- 降水の濃い所を始点にする ----------
 function setEndToSlider() {                                              // 始点は、降水の時刻にその場所にいた空気塊の「終点」。終点の時刻を合わせる
   const iso = rainIso();
@@ -251,7 +284,7 @@ $("btnAdd").onclick = () => { const la = parseFloat($("lat").value), lo = parseF
 // 結果（地図の軌跡・グラフ・表・● の印・図/JSON/通常版への重ね表示/動画のプレーヤー）を消す。始点の一覧とは別
 function clearResult() {
   st.result = null; $("results").hidden = true;
-  if (resLayer) { resLayer.clearLayers(); markLayer.clearLayers(); }
+  if (resLayer) { resLayer.clearLayers(); markLayer.clearLayers(); labelLayer.clearLayers(); }
   $("btnPng").disabled = $("btnJson").disabled = $("btnOv").disabled = true;
   $("pngLink").hidden = $("ovLink").hidden = true;
   $("vidBox").hidden = true; $("vid").pause();
@@ -279,7 +312,7 @@ let vidTimer = null;
 async function makeVideo() {
   let b;
   try { b = body(false); } catch (e) { say(e.message, "err"); return; }
-  b.window = +$("rain").value; b.step_min = +$("vidStep").value;
+  b.window = +$("rain").value; b.step_min = +$("vidStep").value; b.labels = +$("alt").value;
   try { drawVid(await api("/api/traj_video", b)); pollVid(); } catch (e) { say(e.message, "err"); }
 }
 function drawVid(j) {
@@ -307,6 +340,7 @@ function pollVid() {
   }, 1000);
 }
 $("btnVid").onclick = makeVideo;
+$("alt").onchange = () => drawAltLabels(lastCur);
 $("vidCancel").onclick = async () => { await api("/api/vol_cancel", {}); pollVid(); };
 
 // 通常版の降水図に重ねる: 結果をブラウザに保存（通常版が読む）。通常版の同じ図（初期時刻・モデル・降水図・終点の時刻）を開くリンクを出す

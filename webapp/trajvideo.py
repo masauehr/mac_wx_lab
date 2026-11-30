@@ -7,7 +7,8 @@
 
 使い方: python webapp/trajvideo.py <指定JSON> <出力mp4> [一時ディレクトリ]
   指定JSON: {"key":"2026112606/ok0327","end":"2026-11-26T18:00","points":[[26.3,127.8]],"zs":[500,1500],"hours":12,
-             "window":1(降水の積算時間。0なら降水なし),"step_min":10,"fps":12,"size":"1280x720"}
+             "window":1(降水の積算時間。0なら降水なし),"step_min":10,"fps":12,"size":"1280x720",
+             "labels":1(高度ラベル。0=なし 1=重なるものを間引いて表示 2=1時間ごとに全部)}
 画面（traj.html の「動画を作る」）からは、volapi.start_traj が、この指定JSONを書いてから起動する。
 降水は1時間ごとの出力のため、間は前後の時刻の降水量を線形に混ぜている（本当の動きではない）。
 """
@@ -42,6 +43,35 @@ def rain_on_grid(F, t, win, lon, lat):
     return out
 
 
+def alt_text(z):
+    return f"{round(z / 10) * 10:.0f}m"
+
+
+def place_labels(ax, trajs, mode, span_h):
+    """1時間ごとの点に高度ラベルを置く場所を決める。mode=1 は、画面上で重なるものを省く（終点に近い順に優先）。
+    戻り値は {(軌跡の番号, 終点から何時間前): (緯度, 経度, 高度)}"""
+    cands = []
+    for i, tr in enumerate(trajs):
+        for r in tr["rec"]:
+            hb = r["hours_before"]
+            if abs(hb - round(hb)) < 1e-6 and hb <= span_h + 1e-6:
+                cands.append((round(hb), i, r["lat"], r["lon"], r["z"]))
+    cands.sort(key=lambda c: (c[0], c[1]))                    # 終点に近い（新しい）順
+    placed, boxes = {}, []
+    for kh, i, la, lo, z in cands:
+        if mode == 2:
+            placed[(i, kh)] = (la, lo, z)
+            continue
+        x, y = ax.transData.transform((lo, la))
+        wpx, hpx = len(alt_text(z)) * 5.6 + 6, 11.0              # 文字7pt の大きさの目安（ピクセル）
+        box = (x + 3, y + 2, x + 3 + wpx, y + 2 + hpx)
+        if any(box[0] < b[2] and b[0] < box[2] and box[1] < b[3] and b[1] < box[3] for b in boxes):
+            continue
+        boxes.append(box)
+        placed[(i, kh)] = (la, lo, z)
+    return placed
+
+
 def main():
     prm = json.loads(Path(sys.argv[1]).read_text())
     out = Path(sys.argv[2])
@@ -55,6 +85,7 @@ def main():
     win = int(prm.get("window", 1))
     step_min = float(prm.get("step_min", 10))
     fps = int(prm.get("fps", 12))
+    labels = int(prm.get("labels", 1))
     w, h = (int(v) for v in str(prm.get("size", "1280x720")).split("x"))
     F = T.Field(srcs[key]["files"])
     if not (F.t0 <= end <= F.t_end):
@@ -119,13 +150,19 @@ def main():
     t_first = end - timedelta(hours=span_h)
     n_frames = int(round(span_h * 60 / step_min)) + 1
     hold = int(fps * 1.5)                                     # 最後の1.5秒は止める
+    placed = None                                             # 高度ラベルの場所（最初のコマで決めて、全コマで使う＝ちらつかない）
+    import matplotlib.patheffects as pe
+    halo = [pe.withStroke(linewidth=2.6, foreground="white")]
     for n in range(n_frames + hold):
         k = min(n, n_frames - 1)
         t = t_first + timedelta(minutes=step_min * k)
         hb = (end - t).total_seconds() / 3600.0               # 終点から何時間前か（0 が終点）
         fig = plt.figure(figsize=(w / 100, h / 100), dpi=100)
-        ax = fig.add_axes([0.035, 0.07, 0.56, 0.84], projection=ccrs.PlateCarree())
+        ax = fig.add_axes([0.035, 0.09, 0.50, 0.82], projection=ccrs.PlateCarree())
         ax.set_extent(ext, crs=ccrs.PlateCarree())
+        if labels and placed is None:
+            ax.apply_aspect()
+            placed = place_labels(ax, trajs, labels, span_h)
         ax.add_feature(cfeature.LAND, facecolor="#f2efe6", zorder=0)
         R = rain_blend(t)
         if R is not None:
@@ -148,20 +185,29 @@ def main():
                 ax.plot(lon[past], lat[past], color="white", linewidth=4.2, solid_capstyle="round", zorder=5, transform=ccrs.PlateCarree())
                 ax.plot(lon[past], lat[past], color=c, linewidth=2.4, solid_capstyle="round", zorder=6, transform=ccrs.PlateCarree())
             if hbs.max() >= hb >= hbs.min() - 1e-6:            # いまの位置（軌跡がまだ始まっていない時刻は出さない）
-                ax.plot(np.interp(-hb, -hbs, lon), np.interp(-hb, -hbs, lat), "o", markersize=11, markerfacecolor=c, markeredgecolor="k",
+                xl, yl = np.interp(-hb, -hbs, lon), np.interp(-hb, -hbs, lat)
+                ax.plot(xl, yl, "o", markersize=11, markerfacecolor=c, markeredgecolor="k",
                         markeredgewidth=1.8, zorder=7, transform=ccrs.PlateCarree())
+                if labels:                                     # いまの位置の高度（太字。間引かない）
+                    ax.annotate(alt_text(np.interp(-hb, -hbs, tr["arr"]["z"])), (xl, yl), xytext=(9, -13), textcoords="offset points",
+                                fontsize=8.5, fontweight="bold", color=c, path_effects=halo, zorder=9)
+        if labels:                                            # 通ってきた道の上の、1時間ごとの高度ラベル（間引いたもの）
+            for (i, kh), (la_, lo_, z_) in placed.items():
+                if kh >= hb - 1e-6 and abs(kh - hb) > 0.02:
+                    ax.annotate(alt_text(z_), (lo_, la_), xytext=(4, 3), textcoords="offset points", fontsize=7,
+                                color=colors[i % len(colors)], path_effects=halo, zorder=8)
         jst = t + timedelta(hours=9)
         ax.set_title(f"後方流跡線  {srcs[key]['label']}   {t:%Y-%m-%d %H:%M} UTC（{jst:%d日 %H:%M} JST）　終点の {hb:.1f} 時間前" if hb > 1e-6 else
                      f"後方流跡線  {srcs[key]['label']}   {t:%Y-%m-%d %H:%M} UTC（{jst:%d日 %H:%M} JST）　終点", fontsize=10)
         if win and R is not None:
             sm = plt.cm.ScalarMappable(norm=norm, cmap=cmap)
-            cb = fig.colorbar(sm, ax=ax, shrink=0.6, pad=0.07, extend="max", ticks=lv)
-            cb.set_label(f"{win}時間降水量 [mm]（間は前後の時刻を線形に混ぜている）", fontsize=8)
+            cb = fig.colorbar(sm, cax=fig.add_axes([0.572, 0.22, 0.010, 0.46]), extend="max", ticks=lv)      # 凡例の場所は固定（地図の大きさが変わらない）
+            cb.set_label(f"{win}時間降水量 [mm]", fontsize=8)
             cb.ax.tick_params(labelsize=7)
         elif win:
             ax.text(0.02, 0.02, "この時刻の降水データがありません", transform=ax.transAxes, fontsize=8, bbox=dict(fc="white", alpha=0.7))
         for r, (key_, lab) in enumerate((("z", "高度 [m]"), ("theta", "温位 [K]"), ("wat", "雲水＋雨水 [g/kg]"))):
-            a = fig.add_axes([0.66, 0.70 - r * 0.30, 0.32, 0.2])
+            a = fig.add_axes([0.725, 0.70 - r * 0.30, 0.255, 0.2])
             for i, tr in enumerate(trajs):
                 c = colors[i % len(colors)]
                 a.plot(-tr["hb"], tr["arr"][key_], color=c, linewidth=1.3, label=tr["label"])
@@ -176,6 +222,8 @@ def main():
                 a.legend(fontsize=6, loc="upper left", ncol=1 if len(trajs) <= 6 else 2)
             if r == 2:
                 a.set_xlabel("終点からの時間 [h]", fontsize=8)
+        if win:
+            fig.text(0.035, 0.025, "降水は1時間ごとの出力。間の時刻は、前後の時刻の降水量を線形に混ぜている（本当の動きではない）", fontsize=7, color="#555")
         fig.savefig(tmp / f"f{n:04d}.png", dpi=100)
         plt.close(fig)
         print(f"\r{n + 1}/{n_frames + hold}", end="", flush=True)

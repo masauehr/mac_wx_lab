@@ -93,7 +93,7 @@ def _launch(cmd, out, tmp, meta, n_frames, extra_tmp=None):
     _job.update(state="running", progress=0, total=n_frames, msg="開始しています…", meta=meta, started=time.time(), tmp=str(tmp),
                 tmp_file=str(extra_tmp) if extra_tmp else "")
     _proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=str(HERE.parent), bufsize=0)
-    threading.Thread(target=_watch, args=(_proc, out), daemon=True).start()
+    threading.Thread(target=_watch, args=(_proc, out, cmd), daemon=True).start()
     return status()
 
 
@@ -120,6 +120,12 @@ def start_traj(body):
         size = str(body.get("size", "1280x720"))
         if size not in SIZES:
             raise ValueError("画像の大きさが正しくありません")
+        try:
+            labels = int(body.get("labels", 1))
+        except (TypeError, ValueError):
+            labels = -1
+        if labels not in (0, 1, 2):
+            raise ValueError("高度ラベルは 0（なし）・1（間引く）・2（全部）にしてください")
         n_frames = int(round(hours * 60 / step_min)) + 1 + int(fps * 1.5)
         if n_frames > 500:
             raise ValueError(f"コマ数が多すぎます（{n_frames}コマ。500コマまで）。さかのぼる時間を短くするか、コマの間隔を広げてください")
@@ -129,7 +135,7 @@ def start_traj(body):
         tmp = OUT / f".vol_tmp_{stamp}"
         prm = OUT / f".trajvid_{stamp}.json"
         prm.write_text(json.dumps(dict(key=run["key"], end=_iso_min(end), points=[list(p) for p in pts], zs=zs, hours=hours, dt=dt,
-                                       window=win, step_min=step_min, fps=fps, size=size)))
+                                       window=win, step_min=step_min, fps=fps, size=size, labels=labels)))
         cmd = ["nice", "-n", "10", sys.executable, str(HERE / "trajvideo.py"), str(prm), str(out), str(tmp)]
         meta = dict(name=out.name, kind="traj",
                     label=f"流跡線　{run['label']}（{run['init']}）終点 {_iso_min(end).replace('T', ' ')}UTC・{hours:g}時間さかのぼる・{len(pts) * len(zs)}本",
@@ -141,8 +147,10 @@ def _iso_min(dt):
     return dt.strftime("%Y-%m-%dT%H:%M")
 
 
-def _watch(proc, out):
-    """出力の「3/37」のような進み具合を読む。終わったら結果を記録する"""
+def _watch(proc, out, cmd=None, attempt=1):
+    """出力の「3/37」のような進み具合を読む。終わったら結果を記録する。
+    プロセスがシグナルで異常終了（クラッシュ）したときは、1回だけ自動でやり直す（まれに起きる断続的な異常終了への対処）"""
+    global _proc
     buf, last = b"", b""
     while True:
         chunk = proc.stdout.read(256)
@@ -156,6 +164,15 @@ def _watch(proc, out):
                 _job["msg"] = f"描画中 {m[-1][0].decode()}/{m[-1][1].decode()} コマ"
         last = (last + chunk)[-600:]
     code = proc.wait()
+    if code < 0 and cmd and attempt < 2:
+        with _lock:
+            again = _job.get("state") == "running"
+            if again:
+                _job.update(msg="プロセスが異常終了（シグナル %d）したので、もう一度実行します" % -code, progress=0)
+                _proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=str(HERE.parent), bufsize=0)
+                proc = _proc
+        if again:
+            return _watch(proc, out, cmd, attempt + 1)
     with _lock:
         if _job.get("state") == "cancelled":
             pass
