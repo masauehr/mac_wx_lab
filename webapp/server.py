@@ -103,7 +103,7 @@ def publish_status():
     p = PUB["proc"]
     st = "none" if p is None else ("running" if p.poll() is None else ("done" if p.returncode == 0 else "error"))
     log = PUB_LOG.read_text(errors="replace").splitlines()[-30:] if PUB_LOG.exists() else []
-    return {"status": st, "log": log, "inits": PUB["inits"]}
+    return {"status": st, "log": log, "inits": PUB["inits"], "returncode": None if p is None else p.poll()}
 
 
 def wrf_options():
@@ -206,7 +206,7 @@ class H(BaseHTTPRequestHandler):
         if path == "/api/gallery":
             import customchart
             import media
-            return self._send(200, [{"file": f"/custom_out/{x['key']}.png", "caption": x["caption"], "note": x.get("note", "")}
+            return self._send(200, [{"file": f"/custom_out/{x['key']}.png", "caption": x["caption"], "note": x.get("note", ""), "kind": "custom", "id": x["key"]}
                                     for x in customchart.load_published() if (HERE / "custom_out" / f"{x['key']}.png").exists()] + media.local_items())
         if path == "/api/wrf_options":
             return self._send(200, wrf_options())
@@ -318,6 +318,17 @@ class H(BaseHTTPRequestHandler):
                     return self._send(400, {"error": str(e)})
                 except Exception as e:  # noqa: BLE001
                     return self._send(500, {"error": f"座標の変換に失敗しました: {type(e).__name__}: {e}"})
+            if path == "/api/media_delete":
+                import media
+                import volapi
+                name = str(body.get("name", ""))
+                st = volapi.status()
+                if st.get("state") == "running" and (st.get("meta") or {}).get("name", "").startswith(name):
+                    return self._send(409, {"error": "この動画は作成中です。終わってから消してください"})
+                try:
+                    return self._send(200, {"ok": True, "deleted": media.delete(name)})
+                except ValueError as e:
+                    return self._send(400, {"error": str(e)})
             if path == "/api/media_publish":
                 import media
                 try:

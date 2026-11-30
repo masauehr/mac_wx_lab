@@ -65,10 +65,19 @@ function poll() {
   }, 1000);
 }
 
-function pubBtn() {                                                       // 「公開サイトに載せる」ボタンの表示
+function pubBtn() {                                                       // 「公開サイトに載せる」「削除」ボタンの表示
   const b = $("vPub");
   b.hidden = !st.curName; b.textContent = st.curPub ? "公開から外す" : "公開サイトに載せる";
+  $("vDel").hidden = !st.curName || st.curPub;                              // 公開中の動画は、先に公開から外す
 }
+$("vDel").onclick = async () => {
+  if (!confirm("この動画のファイルを、この Mac から削除します（元に戻せません）。\n\n" + $("vtitle").textContent + "\n\nよろしいですか？")) return;
+  try {
+    await api("/api/media_delete", { name: st.curName });
+    st.curName = null; st.current = null; $("video").pause(); $("video").removeAttribute("src"); $("video").load();
+    $("vtitle").textContent = "動画"; $("vdl").hidden = true; pubBtn(); $("vPubMsg").textContent = "削除しました。"; loadList();
+  } catch (e) { $("vPubMsg").textContent = e.message; }
+};
 // 公開リストに入れて（外して）、ギャラリーだけを公開サイトへ反映する（確認つき。画像は作り直さないので、数十秒で終わる）
 const PUBLIC_GALLERY = "https://masauehr.github.io/mac_wx_lab/gallery.html";
 async function publishNow(name, cur, what) {
@@ -77,12 +86,14 @@ async function publishNow(name, cur, what) {
       "\n\nギャラリーだけを更新します（反映に数十秒。公開サイトに表示されるまで、さらに約10分かかります）。よろしいですか？")) return null;
   await api("/api/media_publish", { name, on });
   await api("/api/publish_gallery", {});
+  let retried = false;
   for (let i = 0; i < 120; i++) {                                         // 終わるまで待つ（最大2分）
     await new Promise((r) => setTimeout(r, 1000));
     const s = await api("/api/publish_status");
     if (s.status === "running") continue;
     if (s.status === "done") return { on, log: s.log };
-    throw new Error("公開に失敗しました: " + (s.log || []).slice(-3).join(" / "));
+    if (!retried && !(s.log || []).length) { retried = true; await api("/api/publish_gallery", {}); continue; }       // ログが空のまま異常終了したときは、1回だけやり直す
+    throw new Error("公開に失敗しました（終了コード " + s.returncode + "）: " + (s.log || []).slice(-3).join(" / "));
   }
   throw new Error("公開の処理が終わりません（サーバーのログを確認してください）");
 }

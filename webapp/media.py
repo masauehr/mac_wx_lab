@@ -79,8 +79,24 @@ def local_items():
     """ローカルの /api/gallery 用（画面から読める URL つき）"""
     out = []
     for it in site_items():
-        d = {"type": it["type"], "file": f"/custom_out/{it['src'].name}", "caption": it["caption"], "note": it["note"]}
+        d = {"type": it["type"], "file": f"/custom_out/{it['src'].name}", "caption": it["caption"], "note": it["note"], "kind": "media", "id": it["name"]}
         if it["poster"]:
             d["poster"] = f"/custom_out/{it['poster'].name}"
         out.append(d)
     return out
+
+
+def delete(name):
+    """ローカルの動画・図のファイル（mp4/png・情報ファイル・静止画）を消す。公開リストに入っているものは消さない
+    （先に「公開から外す」をして、公開サイトからも外すため）。自分が作った vol_*／traj_* だけが対象"""
+    if not NAME.fullmatch(name or ""):
+        raise ValueError("不正な名前です")
+    if name in names():
+        raise ValueError("公開中です。先に「公開から外す」を押してください（公開サイトからも外れます）")
+    files = [OUT / f"{name}.mp4", OUT / f"{name}.png", OUT / f"{name}.json", OUT / f"{name}_preview.png"]
+    found = [f for f in files if f.exists()]
+    if not found:
+        raise ValueError("その動画・図が見つかりません")
+    for f in found:
+        f.unlink()
+    return [f.name for f in found]

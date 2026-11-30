@@ -322,12 +322,14 @@ async function publishNow(name, cur, what) {
       "\n\nギャラリーだけを更新します（反映に数十秒。公開サイトに表示されるまで、さらに約10分かかります）。よろしいですか？")) return null;
   await api("/api/media_publish", { name, on });
   await api("/api/publish_gallery", {});
+  let retried = false;
   for (let i = 0; i < 120; i++) {                                         // 終わるまで待つ（最大2分）
     await new Promise((r) => setTimeout(r, 1000));
     const s = await api("/api/publish_status");
     if (s.status === "running") continue;
     if (s.status === "done") return { on, log: s.log };
-    throw new Error("公開に失敗しました: " + (s.log || []).slice(-3).join(" / "));
+    if (!retried && !(s.log || []).length) { retried = true; await api("/api/publish_gallery", {}); continue; }       // ログが空のまま異常終了したときは、1回だけやり直す
+    throw new Error("公開に失敗しました（終了コード " + s.returncode + "）: " + (s.log || []).slice(-3).join(" / "));
   }
   throw new Error("公開の処理が終わりません（サーバーのログを確認してください）");
 }
